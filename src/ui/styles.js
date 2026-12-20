@@ -697,6 +697,10 @@ body.svb-is-resizing {
   width: 100% !important;
 }
 
+#svb-root.is-rounded-guides {
+  --svb-tree-indent: 21px;
+}
+
 #svb-root .svb-tab__guides {
   position: absolute;
   inset: 0;
@@ -721,6 +725,42 @@ body.svb-is-resizing {
   top: 32px;
   left: calc(var(--svb-tree-indent) * 0.5 - 0.375px);
   height: calc((var(--svb-guide-branch-size) - 1) * 32px - 2px);
+}
+
+#svb-root .svb-tab__guides.is-rounded {
+  z-index: 2;
+}
+
+#svb-root .svb-tab__guide--rounded {
+  background: transparent;
+  opacity: 1;
+  width: 0;
+  left: calc(17px - var(--svb-guide-level, 0) * var(--svb-tree-indent));
+  border-left: 1px solid color-mix(in srgb, var(--svb-text) 24%, transparent);
+  box-sizing: border-box;
+}
+
+#svb-root .svb-tab__guide--rounded.is-full {
+  top: 0;
+  bottom: -2px;
+}
+
+#svb-root .svb-tab__guide--rounded.is-stub {
+  top: calc(50% + 10px);
+  bottom: -2px;
+}
+
+#svb-root .svb-tab__guide--rounded.is-elbow {
+  top: 0;
+  height: calc(50% + 0.5px);
+  width: calc(var(--svb-tree-indent) - 11px);
+  border-bottom: 1px solid color-mix(in srgb, var(--svb-text) 24%, transparent);
+  border-bottom-left-radius: 6px;
+}
+
+#svb-root .svb-tab__guide--rounded.is-lit {
+  border-color: color-mix(in srgb, var(--svb-text) 85%, transparent);
+  z-index: 1;
 }
 
 #svb-root .svb-tab__body {

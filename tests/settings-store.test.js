@@ -98,3 +98,25 @@ describe('settingsStore - Gemini AI settings', () => {
     settingsStore.set('geminiFolderLanguage', 'uk')
   })
 })
+
+describe('settingsStore - treeLineStyle', () => {
+  beforeEach(() => {
+    settingsStore.set('treeLineStyle', 'classic')
+  })
+
+  it('has treeLineStyle classic in DEFAULT_SETTINGS', () => {
+    assert.strictEqual(DEFAULT_SETTINGS.treeLineStyle, 'classic')
+  })
+
+  it('defaults treeLineStyle to classic on fresh store', () => {
+    const store = createSettingsStore()
+    assert.strictEqual(store.get('treeLineStyle'), 'classic')
+  })
+
+  it('allows switching treeLineStyle between classic and rounded', () => {
+    settingsStore.set('treeLineStyle', 'rounded')
+    assert.strictEqual(settingsStore.get('treeLineStyle'), 'rounded')
+    settingsStore.set('treeLineStyle', 'classic')
+    assert.strictEqual(settingsStore.get('treeLineStyle'), 'classic')
+  })
+})

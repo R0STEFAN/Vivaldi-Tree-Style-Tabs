@@ -226,4 +226,77 @@ function buildTreeView(options) {
   }
 }
 
-module.exports = { buildTreeView, getAncestorIds, getSubtreeIds, isDescendantOf, getFullTreeOrderIds }
+function computeRoundedGuideMap(treeTabs, activeTabId) {
+  const items = Array.isArray(treeTabs) ? treeTabs : []
+  const lastChildByParent = new Map()
+  const orderById = new Map()
+  let activeItem = null
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]
+    if (!item) continue
+    orderById.set(item.id, i)
+    if (item.parentId != null) {
+      lastChildByParent.set(item.parentId, item.id)
+    }
+    if (item.id === activeTabId) {
+      activeItem = item
+    }
+  }
+
+  const path = activeItem
+    ? [...(Array.isArray(activeItem.ancestorIds) ? activeItem.ancestorIds : []), activeItem.id]
+    : []
+  const pathIndex = new Map(path.map((id, idx) => [id, idx]))
+
+  const result = new Map()
+  for (const item of items) {
+    if (!item) continue
+    const depth = item.depth || 0
+    const ancestors = Array.isArray(item.ancestorIds) ? item.ancestorIds : []
+    const stub = !!(item.hasChildren && !item.collapsed && (item.visibleBranchSize || 1) > 1)
+    if (!depth && !stub) continue
+
+    const segments = []
+    const continues = []
+    const activeColumns = []
+    for (let k = 0; k < depth; k += 1) {
+      const ancestorId = ancestors[k]
+      const nodeAtLevel = k + 1 < depth ? ancestors[k + 1] : item.id
+      continues.push(lastChildByParent.get(ancestorId) !== nodeAtLevel)
+
+      const nextInPath = pathIndex.has(ancestorId) ? path[pathIndex.get(ancestorId) + 1] : null
+      if (!nextInPath || !orderById.has(nextInPath)) {
+        activeColumns.push(0)
+      } else {
+        const delta = orderById.get(item.id) - orderById.get(nextInPath)
+        activeColumns.push(delta < 0 ? 1 : delta === 0 ? 2 : 0)
+      }
+    }
+
+    for (let k = 0; k < depth - 1; k += 1) {
+      if (continues[k]) {
+        segments.push({ kind: 'full', level: depth - k, lit: activeColumns[k] === 1 })
+      }
+    }
+    if (depth > 0) {
+      const ownColumn = activeColumns[depth - 1]
+      if (continues[depth - 1]) {
+        segments.push({ kind: 'full', level: 1, lit: ownColumn === 1 })
+      }
+      if (!continues[depth - 1] || ownColumn === 2) {
+        segments.push({ kind: 'elbow', level: 1, lit: ownColumn === 2 })
+      }
+    }
+    if (stub) {
+      segments.push({ kind: 'stub', level: 0, lit: pathIndex.has(item.id) && item.id !== activeTabId })
+    }
+
+    if (segments.length) {
+      result.set(item.id, segments)
+    }
+  }
+  return result
+}
+
+module.exports = { buildTreeView, getAncestorIds, getSubtreeIds, isDescendantOf, getFullTreeOrderIds, computeRoundedGuideMap }

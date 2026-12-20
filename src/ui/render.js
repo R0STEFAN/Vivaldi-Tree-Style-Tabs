@@ -1,4 +1,5 @@
 const { settingsStore } = require('../store/settings-store.js')
+const { computeRoundedGuideMap } = require('../store/tree-selectors.js')
 const { syncPinnedGrid } = require('./pinned-grid.js')
 const { syncWorkspaceStrip } = require('./workspace-strip.js')
 const { fetchAvailableModels } = require('../services/gemini-api.js')
@@ -404,8 +405,21 @@ function renderAddButton(tabId) {
   return `<span class="svb-tab__add" data-role="create-child-tab" data-tab-id="${tabId}" title="New child tab">+</span>`
 }
 
-function renderTreeGuides(item) {
+function renderTreeGuides(item, treeLineStyle = 'classic', roundedGuides = null) {
   if (!item) return ''
+  if (treeLineStyle === 'rounded') {
+    const segments = roundedGuides ? roundedGuides.get(item.id) : null
+    if (!segments || !segments.length) return ''
+    const nodes = segments
+      .map(seg => `<span class="svb-tab__guide svb-tab__guide--rounded is-${seg.kind}${seg.lit ? ' is-lit' : ''}" style="--svb-guide-level:${seg.level}" aria-hidden="true"></span>`)
+      .join('')
+    return `
+    <span class="svb-tab__guides is-rounded" aria-hidden="true">
+      ${nodes}
+    </span>
+  `
+  }
+
   const branchGuide = item.hasChildren && !item.collapsed && item.visibleBranchSize > 1
     ? `<span class="svb-tab__guide svb-tab__guide--branch" style="--svb-guide-level:${item.depth};--svb-guide-branch-size:${item.visibleBranchSize}" aria-hidden="true"></span>`
     : ''
@@ -627,7 +641,7 @@ function getTabVisualState(tabId, item, visualState) {
   }
 }
 
-function renderTab(tab, compact, canClose, item, editing, visualState) {
+function renderTab(tab, compact, canClose, item, editing = false, visualState = null, treeLineStyle = 'classic', roundedGuides = null) {
   let icon = ''
   if (tab.vivExtData && tab.vivExtData.isFolder) {
     let actualColorKey = tab.vivExtData.tabColor || tab.vivExtData.folderColor
@@ -691,7 +705,7 @@ function renderTab(tab, compact, canClose, item, editing, visualState) {
   return `
     <button class="${tabClass}${coloredClass}${rowVisualState.isActive ? ' is-active' : ''}" data-role="activate-tab" data-tab-id="${tab.id}" data-visible-index="${visibleIndex}" data-depth="${depth}" data-parent-id="${parentId}" data-subtree-size="${subtreeSize}" data-ancestor-ids="${escapeHtml(ancestorIds)}" data-drop-position="${dropPosition}" data-parent="${hasChildren}" data-folded="${isCollapsed}" title="${escapeHtml(getTabHoverTitle(tab, rowVisualState.isActive))}"${createdAtAttr}${baseTitleAttr}${visualStyle ? ` style="${visualStyle}"` : ''}>
       <span class="svb-tab__outer" style="--svb-depth:${depth};--svb-visible-branch-size:${visibleBranchSize}">
-        ${compact ? '' : renderTreeGuides(item)}
+        ${compact ? '' : renderTreeGuides(item, treeLineStyle, roundedGuides)}
         <span class="svb-tab__body">
           ${compact ? '' : renderDropIndicator(rowVisualState.dropPosition)}
           <span class="svb-tab__lead">
@@ -823,6 +837,7 @@ function createSidebarRenderer(options) {
   let previousCreatingWorkspace = false
   let previousIsAiGroupingInProgress = false
   let previousNewTabPlacement = null
+  let previousTreeLineStyle = null
   let previousSelectedIds = []
   let previousDraggedIds = []
   let previousDropTargetId = null
@@ -1018,6 +1033,19 @@ function createSidebarRenderer(options) {
                 <label class="svb-settings-option">
                   <input type="radio" name="childPosition" value="bottom">
                   <span>Bottom of subtree</span>
+                </label>
+              </div>
+            </div>
+            <div class="svb-settings-group">
+              <label class="svb-settings-label">Tree branch lines</label>
+              <div class="svb-settings-options">
+                <label class="svb-settings-option">
+                  <input type="radio" name="treeLineStyle" value="classic">
+                  <span>Classic straight lines</span>
+                </label>
+                <label class="svb-settings-option">
+                  <input type="radio" name="treeLineStyle" value="rounded">
+                  <span>Rounded branches (Zen style)</span>
                 </label>
               </div>
             </div>
@@ -1437,6 +1465,8 @@ function createSidebarRenderer(options) {
 
     const isTopMode = (settingsStore.get('newTabPlacement') || 'bottom') === 'top'
     currentShell.frame.classList.toggle('is-top-mode', isTopMode)
+    const isRoundedGuides = (settingsStore.get('treeLineStyle') || 'classic') === 'rounded'
+    root.classList.toggle('is-rounded-guides', isRoundedGuides)
     currentShell.mainView.style.display = isSettingsOpen ? 'none' : 'flex'
     currentShell.settingsView.style.display = isSettingsOpen ? 'flex' : 'none'
 
@@ -1512,7 +1542,7 @@ function createSidebarRenderer(options) {
     }
   }
 
-  function updateVisualOnlyNodes(state, treeTabs, visualState, currentShell, contentChangedIds = null) {
+  function updateVisualOnlyNodes(state, treeTabs, visualState, currentShell, contentChangedIds = null, treeLineStyle = 'classic', roundedGuides = null) {
     const changedIds = new Set()
     if (contentChangedIds) {
       for (const tabId of contentChangedIds) {
@@ -1536,7 +1566,7 @@ function createSidebarRenderer(options) {
         const key = getTabKey(pinnedTab, true)
         const node = tabNodesByKey.get(key)
         if (node) {
-          syncTabNode(node, pinnedTab, true, state.canCloseVisibleTabs, null, false, visualState)
+          syncTabNode(node, pinnedTab, true, state.canCloseVisibleTabs, null, false, visualState, treeLineStyle, roundedGuides)
         }
         continue
       }
@@ -1547,7 +1577,7 @@ function createSidebarRenderer(options) {
       const key = getTabKey(regularTab, false)
       const node = tabNodesByKey.get(key)
       if (node) {
-        syncTabNode(node, regularTab, false, state.canCloseVisibleTabs, item, editingTabId === tabId, visualState)
+        syncTabNode(node, regularTab, false, state.canCloseVisibleTabs, item, editingTabId === tabId, visualState, treeLineStyle, roundedGuides)
       }
     }
 
@@ -1556,7 +1586,18 @@ function createSidebarRenderer(options) {
         const key = getTabKey(item.tab, false)
         const node = tabNodesByKey.get(key)
         if (node) {
-          syncTabNode(node, item.tab, false, state.canCloseVisibleTabs, item, editingTabId === item.id, visualState)
+          syncTabNode(node, item.tab, false, state.canCloseVisibleTabs, item, editingTabId === item.id, visualState, treeLineStyle, roundedGuides)
+        }
+      }
+    } else if (treeLineStyle === 'rounded' && previousActiveTabId !== visualState.activeTabId) {
+      for (const item of treeTabs) {
+        if (changedIds.has(item.id)) continue
+        const key = getTabKey(item.tab, false)
+        const node = tabNodesByKey.get(key)
+        const outer = node && findDirectChild(node, '.svb-tab__outer')
+        const body = outer && findDirectChild(outer, '.svb-tab__body')
+        if (outer && body) {
+          syncOptionalDirectChild(outer, '.svb-tab__guides', renderTreeGuides(item, treeLineStyle, roundedGuides), body)
         }
       }
     }
@@ -1575,7 +1616,7 @@ function createSidebarRenderer(options) {
     updateContextMenu(currentShell, state)
   }
 
-  function syncTabNode(node, tab, compact, canClose, item, editing, visualState) {
+  function syncTabNode(node, tab, compact, canClose, item, editing, visualState, treeLineStyle = 'classic', roundedGuides = null) {
     const hasClose = !compact && canClose
     const hasAdd = !compact
     const rowVisualState = getTabVisualState(tab.id, item, visualState)
@@ -1634,7 +1675,7 @@ function createSidebarRenderer(options) {
     outer.style.setProperty('--svb-depth', String(depth))
     outer.style.setProperty('--svb-visible-branch-size', String(visibleBranchSize))
 
-    syncOptionalDirectChild(outer, '.svb-tab__guides', compact ? '' : renderTreeGuides(item), body)
+    syncOptionalDirectChild(outer, '.svb-tab__guides', compact ? '' : renderTreeGuides(item, treeLineStyle, roundedGuides), body)
     syncOptionalDirectChild(body, '.svb-tab__drop-indicator', compact ? '' : renderDropIndicator(rowVisualState.dropPosition), lead)
 
     const iconNode = syncTabLeadIcon(lead, tab)
@@ -1685,10 +1726,10 @@ function createSidebarRenderer(options) {
     })
   }
 
-  function getOrUpdateTabNode(tab, compact, canClose, item, visualState) {
+  function getOrUpdateTabNode(tab, compact, canClose, item, visualState, treeLineStyle = 'classic', roundedGuides = null) {
     const key = getTabKey(tab, compact)
     const editing = !compact && editingTabId === tab.id
-    const html = renderTab(tab, compact, canClose, item, editing, visualState)
+    const html = renderTab(tab, compact, canClose, item, editing, visualState, treeLineStyle, roundedGuides)
     let node = tabNodesByKey.get(key)
     if (!node) {
       node = createNodeFromHtml(html)
@@ -1697,7 +1738,7 @@ function createSidebarRenderer(options) {
       return node
     }
 
-    if (!syncTabNode(node, tab, compact, canClose, item, editing, visualState)) {
+    if (!syncTabNode(node, tab, compact, canClose, item, editing, visualState, treeLineStyle, roundedGuides)) {
       const nextNode = createNodeFromHtml(html)
       node.replaceWith(nextNode)
       node = nextNode
@@ -2833,11 +2874,17 @@ function createSidebarRenderer(options) {
       }
       const currentNewTabPlacement = settingsStore.get('newTabPlacement') || 'bottom'
       const newTabPlacementChanged = currentNewTabPlacement !== previousNewTabPlacement
+      const currentTreeLineStyle = settingsStore.get('treeLineStyle') || 'classic'
+      const treeLineStyleChanged = currentTreeLineStyle !== previousTreeLineStyle
+      const roundedGuides = currentTreeLineStyle === 'rounded'
+        ? computeRoundedGuideMap(treeTabs, state.activeTabId)
+        : null
       const isSettingsOpenChanged = isSettingsOpen !== previousIsSettingsOpen
       const pinnedFolderChanged = currentPinnedFolderIds.size !== previousPinnedFolderIds.size
         || [...currentPinnedFolderIds].some(id => !previousPinnedFolderIds.has(id))
       const structureChanged = pinnedFolderChanged
         || newTabPlacementChanged
+        || treeLineStyleChanged
         || isSettingsOpenChanged
         || !areTabOrdersEqual(previousPinnedTabsSnapshot, state.pinnedTabs)
         || !isSameTreeShape(previousTreeTabsSnapshot, treeTabs)
@@ -2855,7 +2902,7 @@ function createSidebarRenderer(options) {
         pendingScrollSourceTabId = previousActiveTabId
       }
       if (!structureChanged) {
-        updateVisualOnlyNodes(state, treeTabs, visualState, currentShell, contentChangedIds)
+        updateVisualOnlyNodes(state, treeTabs, visualState, currentShell, contentChangedIds, currentTreeLineStyle, roundedGuides)
         syncPinnedGrid(currentShell.pinnedGrid)
         syncScroll(currentShell.tabList, state)
       } else {
@@ -2908,7 +2955,7 @@ function createSidebarRenderer(options) {
           const tab = findTab(item.id)
           if (!tab) continue
           activeKeys.add(getTabKey(tab, false))
-          const node = getOrUpdateTabNode(tab, false, state.canCloseVisibleTabs, item, visualState)
+          const node = getOrUpdateTabNode(tab, false, state.canCloseVisibleTabs, item, visualState, currentTreeLineStyle, roundedGuides)
 
           let parentPinnedFolderId = null
           if (pinnedFolderIds.has(item.id)) {
@@ -3008,6 +3055,7 @@ function createSidebarRenderer(options) {
       previousCreatingWorkspace = creatingWorkspace
       previousIsAiGroupingInProgress = isAiGroupingInProgress
       previousNewTabPlacement = currentNewTabPlacement
+      previousTreeLineStyle = currentTreeLineStyle
       previousSelectedIds = visualState.selectedIds.slice()
       previousDraggedIds = visualState.draggedIds.slice()
       previousDropTargetId = visualState.dropTargetId

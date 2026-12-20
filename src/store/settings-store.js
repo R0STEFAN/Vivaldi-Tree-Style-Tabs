@@ -1,6 +1,7 @@
 const SETTINGS_KEY = 'svb-settings'
 const DEFAULT_SETTINGS = {
   childPosition: 'bottom',
+  treeLineStyle: 'classic',
   activateAfterClose: 'above',
   adaptiveActivation: true,
   doubleClickAction: 'rename',
