@@ -8,6 +8,8 @@
     "watch": "node build/build.mjs --watch",
     "install:macos": "bash install-macos.sh",
     "uninstall:macos": "bash uninstall-macos.sh",
+    "install:linux": "bash install-linux.sh",
+    "uninstall:linux": "bash uninstall-linux.sh",
     "patch:windows": "patch-windows.bat",
     "uninstall:windows": "uninstall-windows.bat"
   }
