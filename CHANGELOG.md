@@ -1,3 +1,11 @@
+# Release Notes (v2.4.0)
+
+## ✨ New Features
+
+* **Tree Branch Line Modes**: Added a **Tree branch lines** setting with **Classic straight lines** and **Rounded branches (Zen style)** (rounded elbows and active-path highlighting).
+
+---
+
 # Release Notes (v2.3.9)
 
 ## 🛠️ Fixes & Improvements

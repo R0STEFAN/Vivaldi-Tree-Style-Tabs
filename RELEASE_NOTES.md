@@ -1,12 +1,5 @@
-# Release Notes (v2.3.9)
+# Release Notes (v2.4.0)
 
-## 🚀 What's Fixed in v2.3.9
+## ✨ What's New in v2.4.0
 
-* **Detach Tabs to New Window**: Detach tabs into new windows via the native Vivaldi API and fix multi-tab fallback creation.
-* **Web Panel Tabs**: Hide Vivaldi web panel tabs (`panelId`) from the tab tree and preserve them during new-window cleanup.
-* **Popup & Window Isolation**: Skip mounting in popup/DevTools windows and filter tab events by `windowId`.
-
----
-
-## 📦 Automated Tests
-* Full test suite passing with **151 automated unit and integration tests**.
+* **Tree Branch Line Modes**: Added a **Tree branch lines** setting with two modes — **Classic straight lines** and **Rounded branches (Zen style)** featuring rounded branch elbows and active-path highlighting.
