@@ -1,3 +1,12 @@
+# Release Notes (v2.4.1)
+
+## 🛠️ Fixes & Improvements
+
+* **Scroll Performance & `onUpdated` Debounce**: Debounce rapid status-only (`loading`/`complete`) `tabs.onUpdated` storms during page scrolling so they no longer trigger repeated full tab-tree syncs and frame drops.
+* **UI Observer & Layer Optimization**: Reuse `ResizeObserver` on native panels, filter irrelevant `#browser` DOM mutations, coalesce `layout`/`theme` updates into `requestAnimationFrame`, and remove idle `will-change` hints.
+
+---
+
 # Release Notes (v2.4.0)
 
 ## ✨ New Features

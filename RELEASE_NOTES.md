@@ -1,5 +1,11 @@
-# Release Notes (v2.4.0)
+# Release Notes (v2.4.1)
 
-## ✨ What's New in v2.4.0
+## 🚀 What's Fixed in v2.4.1
 
-* **Tree Branch Line Modes**: Added a **Tree branch lines** setting with two modes — **Classic straight lines** and **Rounded branches (Zen style)** featuring rounded branch elbows and active-path highlighting.
+* **Scroll Lag Fix (`tabs.onUpdated` Debounce)**: Prevent rapid `loading`/`complete` status flickers during page scrolling from triggering repeated full tab-tree syncs and FPS drops.
+* **UI Observer & Layer Optimization**: Reuse native panel `ResizeObserver`, ignore unrelated `#browser` DOM mutations, coalesce `layout`/`theme` updates via `requestAnimationFrame`, and drop idle `will-change` hints.
+
+---
+
+## 📦 Automated Tests
+* Full test suite passing with **160 automated unit and integration tests**.
