@@ -31,34 +31,43 @@ fi
 # Створюємо автономний скрипт патчування в папці встановлення
 cat << 'EOF' > "$INSTALL_DIR/patch.sh"
 #!/bin/bash
-# Цей скрипт автоматично підключає мод до Vivaldi
-WINDOW_HTML="/opt/vivaldi/resources/vivaldi/window.html"
-CUSTOM_JS_DEST="/opt/vivaldi/resources/vivaldi/custom.js"
-FOLDER_HTML_DEST="/opt/vivaldi/resources/vivaldi/svb-folder.html"
+# Цей скрипт автоматично підключає мод до всіх встановлених версій Vivaldi (stable, snapshot тощо)
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 SCRIPT_PATH="$DIR/custom.js"
 FOLDER_HTML_PATH="$DIR/svb-folder.html"
 
-if [ ! -f "$WINDOW_HTML" ]; then exit 0; fi
+patch_vivaldi_dir() {
+    local vivaldi_res_dir="$1"
+    local window_html="$vivaldi_res_dir/window.html"
+    local custom_js_dest="$vivaldi_res_dir/custom.js"
+    local folder_html_dest="$vivaldi_res_dir/svb-folder.html"
 
-# Перевіряємо чи потрібно оновити файл custom.js
-if [ ! -f "$CUSTOM_JS_DEST" ] || ! cmp -s "$SCRIPT_PATH" "$CUSTOM_JS_DEST"; then
-    cp "$SCRIPT_PATH" "$CUSTOM_JS_DEST"
-    echo "Файл custom.js оновлено у папці Vivaldi."
-fi
+    [ -f "$window_html" ] || return 0
 
-if [ -f "$FOLDER_HTML_PATH" ]; then
-    if [ ! -f "$FOLDER_HTML_DEST" ] || ! cmp -s "$FOLDER_HTML_PATH" "$FOLDER_HTML_DEST"; then
-        cp "$FOLDER_HTML_PATH" "$FOLDER_HTML_DEST"
-        echo "Файл svb-folder.html оновлено у папці Vivaldi."
+    # Перевіряємо чи потрібно оновити файл custom.js
+    if [ ! -f "$custom_js_dest" ] || ! cmp -s "$SCRIPT_PATH" "$custom_js_dest"; then
+        cp "$SCRIPT_PATH" "$custom_js_dest"
+        echo "Файл custom.js оновлено у $vivaldi_res_dir."
     fi
-fi
 
-# Патчимо window.html якщо підключення відсутнє
-if ! grep -q "custom.js" "$WINDOW_HTML"; then
-    sed -i 's/<\/body>/<script src="custom.js"><\/script><\/body>/' "$WINDOW_HTML"
-    echo "window.html патчовано: додано підключення custom.js"
-fi
+    if [ -f "$FOLDER_HTML_PATH" ]; then
+        if [ ! -f "$folder_html_dest" ] || ! cmp -s "$FOLDER_HTML_PATH" "$folder_html_dest"; then
+            cp "$FOLDER_HTML_PATH" "$folder_html_dest"
+            echo "Файл svb-folder.html оновлено у $vivaldi_res_dir."
+        fi
+    fi
+
+    # Патчимо window.html якщо підключення відсутнє
+    if ! grep -q "custom.js" "$window_html"; then
+        sed -i 's/<\/body>/<script src="custom.js"><\/script><\/body>/' "$window_html"
+        echo "window.html патчовано у $vivaldi_res_dir: додано підключення custom.js"
+    fi
+}
+
+shopt -s nullglob
+for vivaldi_res_dir in /opt/vivaldi*/resources/vivaldi; do
+    patch_vivaldi_dir "$vivaldi_res_dir"
+done
 EOF
 
 chmod +x "$INSTALL_DIR/patch.sh"
@@ -73,6 +82,7 @@ Operation = Install
 Operation = Upgrade
 Type = Package
 Target = vivaldi
+Target = vivaldi-snapshot
 
 [Action]
 Description = Автоматичне патчування Vivaldi (Tree Style Tabs)...
