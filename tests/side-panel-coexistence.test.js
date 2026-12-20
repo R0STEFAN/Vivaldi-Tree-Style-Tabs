@@ -258,3 +258,94 @@ describe('Side Panel Coexistence - mountRoot DOM Placement', () => {
     assert.ok(rootIdx < webviewIdx, 'svb-root must precede webview-container in DOM')
   })
 })
+
+describe('Layout Adapter - Observer & Mousemove Performance Guards', () => {
+  it('reuses ResizeObserver for identical panels element, ignores internal/webview mutations, and skips mousemove rAF when pinned', () => {
+    const body = createMockElement('body')
+    body.contains = () => true
+    const mockBrowser = createMockElement('div')
+    const mockPanels = createMockElement('div', ['left'])
+    let rectCalls = 0
+    mockPanels.getBoundingClientRect = () => {
+      rectCalls += 1
+      return { width: 200, height: 1000, top: 0, bottom: 1000, left: 0, right: 200 }
+    }
+
+    const docListeners = {}
+    let rafCount = 0
+    let mutationCallback = null
+    let resizeObserverCreated = 0
+
+    global.document = {
+      body,
+      documentElement: createMockElement('html'),
+      querySelector: sel => (sel === '#browser' ? mockBrowser : null),
+      getElementById: id => (id === 'panels-container' ? mockPanels : null),
+      addEventListener: (evt, fn) => {
+        docListeners[evt] = docListeners[evt] || []
+        docListeners[evt].push(fn)
+      },
+      removeEventListener: (evt, fn) => {
+        if (docListeners[evt]) docListeners[evt] = docListeners[evt].filter(f => f !== fn)
+      },
+      _trigger: (evt, data) => {
+        if (docListeners[evt]) docListeners[evt].forEach(fn => fn(data))
+      }
+    }
+    global.window = {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      requestAnimationFrame: cb => {
+        rafCount += 1
+        return setTimeout(cb, 0)
+      },
+      cancelAnimationFrame: id => clearTimeout(id),
+      innerWidth: 1920,
+      innerHeight: 1080
+    }
+    global.MutationObserver = class {
+      constructor(cb) { mutationCallback = cb }
+      observe() {}
+      disconnect() {}
+    }
+    global.ResizeObserver = class {
+      constructor() { resizeObserverCreated += 1 }
+      observe() {}
+      disconnect() {}
+    }
+
+    const root = createMockElement('div')
+    const host = createMockElement('div', ['svb-layout-host'])
+    const trigger = createMockElement('div')
+    const dragShield = createMockElement('div')
+    const panelStore = createPanelStore()
+    settingsStore.set('panelPosition', 'left')
+
+    const layout = createLayoutAdapter({ root, host, trigger, dragShield, panelStore })
+    layout.start()
+
+    assert.equal(resizeObserverCreated, 1, 'initial ResizeObserver created once')
+    const initialRectCalls = rectCalls
+
+    // Mousemove while pinned should not schedule rAF
+    document._trigger('mousemove', { clientX: 500, clientY: 500 })
+    assert.equal(rafCount, 0, 'mousemove while pinned must not schedule rAF')
+
+    // Ignored mutations inside #svb-root, #webview-container, .StatusInfo must not trigger layout or ResizeObserver recreation
+    const ignoredNode = createMockElement('div')
+    ignoredNode.closest = sel => (sel.includes('#webview-container') ? ignoredNode : null)
+    mutationCallback([{ target: root }, { target: ignoredNode }])
+    assert.equal(resizeObserverCreated, 1, 'ResizeObserver must not be recreated on ignored mutations')
+    assert.equal(rafCount, 0, 'ignored mutations must not schedule apply rAF')
+    assert.equal(rectCalls, initialRectCalls, 'ignored mutations must not force getBoundingClientRect')
+
+    // Unrelated #browser mutation must reuse existing ResizeObserver for identical #panels-container
+    const browserChild = createMockElement('div')
+    browserChild.closest = () => null
+    mutationCallback([{ target: browserChild }])
+    assert.equal(resizeObserverCreated, 1, 'ResizeObserver must be reused when #panels-container element is unchanged')
+    assert.equal(rafCount, 1, 'valid #browser mutation should coalesce apply into rAF')
+
+    layout.dispose()
+  })
+})

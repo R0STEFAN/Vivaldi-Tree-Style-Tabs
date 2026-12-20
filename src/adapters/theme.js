@@ -85,7 +85,9 @@ function firstUsable(values, fallback, options) {
 
 function setVar(style, name, value) {
   if (!value) return
-  style.setProperty(name, value)
+  if (style.getPropertyValue(name) !== value) {
+    style.setProperty(name, value)
+  }
 }
 
 function createThemeAdapter(root) {
@@ -270,12 +272,24 @@ function createThemeAdapter(root) {
 
 
   let observer = null
+  let applyRafId = null
+
+  function scheduleApply() {
+    if (applyRafId !== null || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') apply()
+      return
+    }
+    applyRafId = window.requestAnimationFrame(() => {
+      applyRafId = null
+      apply()
+    })
+  }
 
   function start() {
     apply()
 
     observer = new MutationObserver(() => {
-      apply()
+      scheduleApply()
     })
 
     observer.observe(browserEl, {
@@ -288,6 +302,10 @@ function createThemeAdapter(root) {
     if (observer) {
       observer.disconnect()
       observer = null
+    }
+    if (applyRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(applyRafId)
+      applyRafId = null
     }
   }
 

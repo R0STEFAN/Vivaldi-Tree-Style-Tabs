@@ -184,17 +184,17 @@ body.svb-is-resizing {
 /* Icon strip auto-hide mode */
 #svb-root.svb-shell.svb-autohide-icons {
   opacity: 1 !important;
-  transform: translateX(0) translateZ(0) !important;
+  transform: translateX(0) !important;
   z-index: 20 !important;
-  will-change: width, box-shadow;
 }
 
 .svb-layout-host.svb-position-right #svb-root.svb-shell.svb-autohide-icons {
-  transform: translateX(0) translateZ(0) !important;
+  transform: translateX(0) !important;
 }
 
 #svb-root.svb-shell.svb-autohide-icons.is-revealed {
   z-index: 1000 !important;
+  will-change: width;
   box-shadow: 4px 0 24px rgba(0, 0, 0, 0.42), 0 0 1px rgba(0, 0, 0, 0.35);
 }
 
@@ -1087,8 +1087,10 @@ body.svb-is-resizing {
 
 #svb-root.svb-shell.svb-autohide-icons .svb-frame {
   box-sizing: border-box;
+}
+
+#svb-root.svb-shell.svb-autohide-icons.is-revealed .svb-frame {
   will-change: width;
-  transform: translateZ(0);
 }
 
 /* Keep the expanded wrapping and row heights throughout the width animation. */

@@ -16,7 +16,9 @@ function createLayoutAdapter(options) {
   let fullscreen = false
   let windowFullscreen = false
   let panelsObserver = null
+  let observedResizePanelsElement = null
   let attachPanelsListeners = null
+  let applyRafId = null
 
   function hasFullscreenClass(element) {
     if (!element || !element.classList) return false
@@ -124,10 +126,14 @@ function createLayoutAdapter(options) {
     const renderedWidth = getRenderedWidth()
     const effectiveRevealed = revealed || isMenuOpen()
 
-    currentHost.style.setProperty('--svb-rendered-width', `${renderedWidth}px`)
+    if (currentHost.style.getPropertyValue('--svb-rendered-width') !== `${renderedWidth}px`) {
+      currentHost.style.setProperty('--svb-rendered-width', `${renderedWidth}px`)
+    }
     const nativePanelsOffset = getNativePanelsOffset()
-    currentHost.style.setProperty('--svb-panels-offset', `${nativePanelsOffset}px`)
-    if (trigger && trigger.style) {
+    if (currentHost.style.getPropertyValue('--svb-panels-offset') !== `${nativePanelsOffset}px`) {
+      currentHost.style.setProperty('--svb-panels-offset', `${nativePanelsOffset}px`)
+    }
+    if (trigger && trigger.style && trigger.style.getPropertyValue('--svb-panels-offset') !== `${nativePanelsOffset}px`) {
       trigger.style.setProperty('--svb-panels-offset', `${nativePanelsOffset}px`)
     }
 
@@ -300,7 +306,18 @@ function createLayoutAdapter(options) {
       windowsApi.onBoundsChanged.addListener(updateWindowFullscreen)
     }
 
-    resizeHandler = () => apply()
+    const scheduleApply = () => {
+      if (applyRafId !== null || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+        if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') apply()
+        return
+      }
+      applyRafId = window.requestAnimationFrame(() => {
+        applyRafId = null
+        apply()
+      })
+    }
+
+    resizeHandler = () => scheduleApply()
     window.addEventListener('resize', resizeHandler)
 
     let panelsMouseEnter = null
@@ -343,18 +360,39 @@ function createLayoutAdapter(options) {
     function observePanels() {
       const panels = getNativePanelsElement()
       attachPanelsListeners(panels)
+      if (panels === observedResizePanelsElement && panelsObserver) return
+      if (panelsObserver) {
+        panelsObserver.disconnect()
+        panelsObserver = null
+      }
+      observedResizePanelsElement = panels
       if (!panels || typeof ResizeObserver === "undefined") return
-      if (panelsObserver) panelsObserver.disconnect()
       panelsObserver = new ResizeObserver(() => {
-        apply()
+        scheduleApply()
       })
       panelsObserver.observe(panels)
     }
+
+    function isIgnoredBrowserMutation(mutations) {
+      if (!Array.isArray(mutations) || mutations.length === 0) return false
+      for (const mutation of mutations) {
+        const target = mutation && mutation.target
+        if (!target) return false
+        if (target === root || target === trigger || target === dragShield) continue
+        if (typeof target.closest === 'function' && target.closest('#svb-root, #svb-root-trigger, #svb-root-drag-shield, #webview-container, .StatusInfo')) {
+          continue
+        }
+        return false
+      }
+      return true
+    }
+
     observePanels()
-    observer = new MutationObserver(() => {
+    observer = new MutationObserver(mutations => {
+      if (isIgnoredBrowserMutation(mutations)) return
       observePanels()
       refreshFullscreen()
-      apply()
+      scheduleApply()
     })
 
     const browser = document.querySelector('#browser')
@@ -513,6 +551,7 @@ function createLayoutAdapter(options) {
     }
 
     globalMouseMove = event => {
+      if (revealed || currentPinned || fullscreen || dragState) return
       latestMouseX = event.clientX
       latestMouseY = event.clientY
       if (!mouseMovePending) {
@@ -551,6 +590,11 @@ function createLayoutAdapter(options) {
     if (panelsObserver) {
       panelsObserver.disconnect()
       panelsObserver = null
+    }
+    observedResizePanelsElement = null
+    if (applyRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(applyRafId)
+      applyRafId = null
     }
     if (attachPanelsListeners) attachPanelsListeners(null)
     document.removeEventListener('fullscreenchange', refreshFullscreen)

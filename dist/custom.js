@@ -218,17 +218,17 @@ body.svb-is-resizing {
 /* Icon strip auto-hide mode */
 #svb-root.svb-shell.svb-autohide-icons {
   opacity: 1 !important;
-  transform: translateX(0) translateZ(0) !important;
+  transform: translateX(0) !important;
   z-index: 20 !important;
-  will-change: width, box-shadow;
 }
 
 .svb-layout-host.svb-position-right #svb-root.svb-shell.svb-autohide-icons {
-  transform: translateX(0) translateZ(0) !important;
+  transform: translateX(0) !important;
 }
 
 #svb-root.svb-shell.svb-autohide-icons.is-revealed {
   z-index: 1000 !important;
+  will-change: width;
   box-shadow: 4px 0 24px rgba(0, 0, 0, 0.42), 0 0 1px rgba(0, 0, 0, 0.35);
 }
 
@@ -1121,8 +1121,10 @@ body.svb-is-resizing {
 
 #svb-root.svb-shell.svb-autohide-icons .svb-frame {
   box-sizing: border-box;
+}
+
+#svb-root.svb-shell.svb-autohide-icons.is-revealed .svb-frame {
   will-change: width;
-  transform: translateZ(0);
 }
 
 /* Keep the expanded wrapping and row heights throughout the width animation. */
@@ -5715,6 +5717,8 @@ function createTabStore(api) {
   const pendingPreactivatedCloseTimers = new Map()
   let pendingNativeReconcileReason = null
   let bookmarkSyncTimer = null
+  let statusSyncTimer = null
+  const pendingStatusUpdates = new Map()
   let scheduledSyncTimer = null
   let scheduledSyncOptions = null
   let scheduledSyncReason = null
@@ -5757,6 +5761,11 @@ function createTabStore(api) {
   }
 
   function scheduleSync(options = {}, reason = 'event', delay = 0) {
+    if (statusSyncTimer) {
+      clearTimeout(statusSyncTimer)
+      statusSyncTimer = null
+    }
+    pendingStatusUpdates.clear()
     scheduledSyncOptions = mergeSyncOptions(scheduledSyncOptions, options)
     scheduledSyncReason = reason || scheduledSyncReason || 'event'
 
@@ -6547,6 +6556,11 @@ function createTabStore(api) {
       clearTimeout(bookmarkSyncTimer)
       bookmarkSyncTimer = null
     }
+    if (statusSyncTimer) {
+      clearTimeout(statusSyncTimer)
+      statusSyncTimer = null
+    }
+    pendingStatusUpdates.clear()
     if (scheduledSyncTimer) {
       clearTimeout(scheduledSyncTimer)
       scheduledSyncTimer = null
@@ -6568,6 +6582,61 @@ function createTabStore(api) {
       scheduleSync({ preserveContext: true }, 'event-preserve', 12).catch(error => console.error('[svb] sync failed', error))
     }
 
+    const isStatusOnlyChangeInfo = changeInfo => {
+      if (!changeInfo || typeof changeInfo !== 'object') return false
+      const keys = Object.keys(changeInfo)
+      return keys.length === 1 && keys[0] === 'status'
+    }
+
+    const scheduleStatusSync = (tabId, status, tab) => {
+      pendingStatusUpdates.set(tabId, { status, tab })
+      if (statusSyncTimer) {
+        clearTimeout(statusSyncTimer)
+      }
+      statusSyncTimer = setTimeout(() => {
+        statusSyncTimer = null
+        const entries = Array.from(pendingStatusUpdates.entries())
+        pendingStatusUpdates.clear()
+
+        let needsSync = false
+        for (const [updatedTabId, entry] of entries) {
+          const existing = getTabById(updatedTabId)
+          if (!existing) {
+            const incomingTab = entry.tab
+            if (incomingTab && state.filteredByWorkspace) {
+              const incomingWs = incomingTab.workspaceId == null ? null : Number(incomingTab.workspaceId)
+              const activeWs = state.activeWorkspaceId == null ? null : Number(state.activeWorkspaceId)
+              if (state.outsideWorkspace ? incomingWs != null : incomingWs !== activeWs) {
+                continue
+              }
+            }
+            needsSync = true
+            break
+          }
+
+          const nextLoading = entry.tab && typeof entry.tab.loading === 'boolean'
+            ? entry.tab.loading
+            : entry.status === 'loading'
+          if (nextLoading !== !!existing.loading) {
+            needsSync = true
+            break
+          }
+
+          if (entry.tab && !areTabsEquivalent([existing], [entry.tab])) {
+            needsSync = true
+            break
+          }
+        }
+
+        if (needsSync) {
+          refreshPreservingContext()
+        }
+      }, 180)
+      if (statusSyncTimer && typeof statusSyncTimer.unref === 'function') {
+        statusSyncTimer.unref()
+      }
+    }
+
     const handleUpdated = (tabId, changeInfo, tab) => {
       if (tab && isForeignWindowEvent(tab.windowId)) {
         return
@@ -6587,6 +6656,11 @@ function createTabStore(api) {
           lastFolderUrlUpdates.delete(tabId)
           api.activateTab(targetId)
         }
+      }
+
+      if (isStatusOnlyChangeInfo(changeInfo)) {
+        scheduleStatusSync(tabId, changeInfo.status, tab)
+        return
       }
 
       refreshPreservingContext(tabId, changeInfo)
@@ -10062,7 +10136,9 @@ function firstUsable(values, fallback, options) {
 
 function setVar(style, name, value) {
   if (!value) return
-  style.setProperty(name, value)
+  if (style.getPropertyValue(name) !== value) {
+    style.setProperty(name, value)
+  }
 }
 
 function createThemeAdapter(root) {
@@ -10247,12 +10323,24 @@ function createThemeAdapter(root) {
 
 
   let observer = null
+  let applyRafId = null
+
+  function scheduleApply() {
+    if (applyRafId !== null || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') apply()
+      return
+    }
+    applyRafId = window.requestAnimationFrame(() => {
+      applyRafId = null
+      apply()
+    })
+  }
 
   function start() {
     apply()
 
     observer = new MutationObserver(() => {
-      apply()
+      scheduleApply()
     })
 
     observer.observe(browserEl, {
@@ -10265,6 +10353,10 @@ function createThemeAdapter(root) {
     if (observer) {
       observer.disconnect()
       observer = null
+    }
+    if (applyRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(applyRafId)
+      applyRafId = null
     }
   }
 
@@ -10293,7 +10385,9 @@ function createLayoutAdapter(options) {
   let fullscreen = false
   let windowFullscreen = false
   let panelsObserver = null
+  let observedResizePanelsElement = null
   let attachPanelsListeners = null
+  let applyRafId = null
 
   function hasFullscreenClass(element) {
     if (!element || !element.classList) return false
@@ -10401,10 +10495,14 @@ function createLayoutAdapter(options) {
     const renderedWidth = getRenderedWidth()
     const effectiveRevealed = revealed || isMenuOpen()
 
-    currentHost.style.setProperty('--svb-rendered-width', `${renderedWidth}px`)
+    if (currentHost.style.getPropertyValue('--svb-rendered-width') !== `${renderedWidth}px`) {
+      currentHost.style.setProperty('--svb-rendered-width', `${renderedWidth}px`)
+    }
     const nativePanelsOffset = getNativePanelsOffset()
-    currentHost.style.setProperty('--svb-panels-offset', `${nativePanelsOffset}px`)
-    if (trigger && trigger.style) {
+    if (currentHost.style.getPropertyValue('--svb-panels-offset') !== `${nativePanelsOffset}px`) {
+      currentHost.style.setProperty('--svb-panels-offset', `${nativePanelsOffset}px`)
+    }
+    if (trigger && trigger.style && trigger.style.getPropertyValue('--svb-panels-offset') !== `${nativePanelsOffset}px`) {
       trigger.style.setProperty('--svb-panels-offset', `${nativePanelsOffset}px`)
     }
 
@@ -10577,7 +10675,18 @@ function createLayoutAdapter(options) {
       windowsApi.onBoundsChanged.addListener(updateWindowFullscreen)
     }
 
-    resizeHandler = () => apply()
+    const scheduleApply = () => {
+      if (applyRafId !== null || typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+        if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') apply()
+        return
+      }
+      applyRafId = window.requestAnimationFrame(() => {
+        applyRafId = null
+        apply()
+      })
+    }
+
+    resizeHandler = () => scheduleApply()
     window.addEventListener('resize', resizeHandler)
 
     let panelsMouseEnter = null
@@ -10620,18 +10729,39 @@ function createLayoutAdapter(options) {
     function observePanels() {
       const panels = getNativePanelsElement()
       attachPanelsListeners(panels)
+      if (panels === observedResizePanelsElement && panelsObserver) return
+      if (panelsObserver) {
+        panelsObserver.disconnect()
+        panelsObserver = null
+      }
+      observedResizePanelsElement = panels
       if (!panels || typeof ResizeObserver === "undefined") return
-      if (panelsObserver) panelsObserver.disconnect()
       panelsObserver = new ResizeObserver(() => {
-        apply()
+        scheduleApply()
       })
       panelsObserver.observe(panels)
     }
+
+    function isIgnoredBrowserMutation(mutations) {
+      if (!Array.isArray(mutations) || mutations.length === 0) return false
+      for (const mutation of mutations) {
+        const target = mutation && mutation.target
+        if (!target) return false
+        if (target === root || target === trigger || target === dragShield) continue
+        if (typeof target.closest === 'function' && target.closest('#svb-root, #svb-root-trigger, #svb-root-drag-shield, #webview-container, .StatusInfo')) {
+          continue
+        }
+        return false
+      }
+      return true
+    }
+
     observePanels()
-    observer = new MutationObserver(() => {
+    observer = new MutationObserver(mutations => {
+      if (isIgnoredBrowserMutation(mutations)) return
       observePanels()
       refreshFullscreen()
-      apply()
+      scheduleApply()
     })
 
     const browser = document.querySelector('#browser')
@@ -10790,6 +10920,7 @@ function createLayoutAdapter(options) {
     }
 
     globalMouseMove = event => {
+      if (revealed || currentPinned || fullscreen || dragState) return
       latestMouseX = event.clientX
       latestMouseY = event.clientY
       if (!mouseMovePending) {
@@ -10828,6 +10959,11 @@ function createLayoutAdapter(options) {
     if (panelsObserver) {
       panelsObserver.disconnect()
       panelsObserver = null
+    }
+    observedResizePanelsElement = null
+    if (applyRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(applyRafId)
+      applyRafId = null
     }
     if (attachPanelsListeners) attachPanelsListeners(null)
     document.removeEventListener('fullscreenchange', refreshFullscreen)

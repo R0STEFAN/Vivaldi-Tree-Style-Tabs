@@ -380,6 +380,8 @@ function createTabStore(api) {
   const pendingPreactivatedCloseTimers = new Map()
   let pendingNativeReconcileReason = null
   let bookmarkSyncTimer = null
+  let statusSyncTimer = null
+  const pendingStatusUpdates = new Map()
   let scheduledSyncTimer = null
   let scheduledSyncOptions = null
   let scheduledSyncReason = null
@@ -422,6 +424,11 @@ function createTabStore(api) {
   }
 
   function scheduleSync(options = {}, reason = 'event', delay = 0) {
+    if (statusSyncTimer) {
+      clearTimeout(statusSyncTimer)
+      statusSyncTimer = null
+    }
+    pendingStatusUpdates.clear()
     scheduledSyncOptions = mergeSyncOptions(scheduledSyncOptions, options)
     scheduledSyncReason = reason || scheduledSyncReason || 'event'
 
@@ -1212,6 +1219,11 @@ function createTabStore(api) {
       clearTimeout(bookmarkSyncTimer)
       bookmarkSyncTimer = null
     }
+    if (statusSyncTimer) {
+      clearTimeout(statusSyncTimer)
+      statusSyncTimer = null
+    }
+    pendingStatusUpdates.clear()
     if (scheduledSyncTimer) {
       clearTimeout(scheduledSyncTimer)
       scheduledSyncTimer = null
@@ -1233,6 +1245,61 @@ function createTabStore(api) {
       scheduleSync({ preserveContext: true }, 'event-preserve', 12).catch(error => console.error('[svb] sync failed', error))
     }
 
+    const isStatusOnlyChangeInfo = changeInfo => {
+      if (!changeInfo || typeof changeInfo !== 'object') return false
+      const keys = Object.keys(changeInfo)
+      return keys.length === 1 && keys[0] === 'status'
+    }
+
+    const scheduleStatusSync = (tabId, status, tab) => {
+      pendingStatusUpdates.set(tabId, { status, tab })
+      if (statusSyncTimer) {
+        clearTimeout(statusSyncTimer)
+      }
+      statusSyncTimer = setTimeout(() => {
+        statusSyncTimer = null
+        const entries = Array.from(pendingStatusUpdates.entries())
+        pendingStatusUpdates.clear()
+
+        let needsSync = false
+        for (const [updatedTabId, entry] of entries) {
+          const existing = getTabById(updatedTabId)
+          if (!existing) {
+            const incomingTab = entry.tab
+            if (incomingTab && state.filteredByWorkspace) {
+              const incomingWs = incomingTab.workspaceId == null ? null : Number(incomingTab.workspaceId)
+              const activeWs = state.activeWorkspaceId == null ? null : Number(state.activeWorkspaceId)
+              if (state.outsideWorkspace ? incomingWs != null : incomingWs !== activeWs) {
+                continue
+              }
+            }
+            needsSync = true
+            break
+          }
+
+          const nextLoading = entry.tab && typeof entry.tab.loading === 'boolean'
+            ? entry.tab.loading
+            : entry.status === 'loading'
+          if (nextLoading !== !!existing.loading) {
+            needsSync = true
+            break
+          }
+
+          if (entry.tab && !areTabsEquivalent([existing], [entry.tab])) {
+            needsSync = true
+            break
+          }
+        }
+
+        if (needsSync) {
+          refreshPreservingContext()
+        }
+      }, 180)
+      if (statusSyncTimer && typeof statusSyncTimer.unref === 'function') {
+        statusSyncTimer.unref()
+      }
+    }
+
     const handleUpdated = (tabId, changeInfo, tab) => {
       if (tab && isForeignWindowEvent(tab.windowId)) {
         return
@@ -1252,6 +1319,11 @@ function createTabStore(api) {
           lastFolderUrlUpdates.delete(tabId)
           api.activateTab(targetId)
         }
+      }
+
+      if (isStatusOnlyChangeInfo(changeInfo)) {
+        scheduleStatusSync(tabId, changeInfo.status, tab)
+        return
       }
 
       refreshPreservingContext(tabId, changeInfo)
