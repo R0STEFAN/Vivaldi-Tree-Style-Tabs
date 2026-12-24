@@ -2361,34 +2361,34 @@ function createTabStore(api) {
           oldSiblingAnchorId = siblings[1].id
           isBefore = true
         }
-      }
-
-      if (oldSiblingAnchorId != null) {
-        treeController.registerExpectedCreation({
-          kind: 'sibling',
-          parentTabId: oldSiblingAnchorId,
-          position: isBefore ? 'before' : 'after'
-        })
-      } else if (oldParentId != null) {
-        treeController.registerExpectedCreation({
-          kind: 'child',
-          parentTabId: oldParentId
-        })
+      } else if (typeof treeController.getParentId === 'function') {
+        oldParentId = treeController.getParentId(id)
       }
 
       const newTabId = await api.discardTab(id)
-      const targetTabId = newTabId || id
+      if (newTabId && newTabId !== id) {
+        if (oldSiblingAnchorId != null) {
+          treeController.registerExpectedCreation({
+            kind: 'sibling',
+            parentTabId: oldSiblingAnchorId,
+            position: isBefore ? 'before' : 'after'
+          })
+        } else if (oldParentId != null) {
+          treeController.registerExpectedCreation({
+            kind: 'child',
+            parentTabId: oldParentId
+          })
+        }
 
-      if (targetTabId) {
         if (api.moveTab && oldIndex != null) {
-          await api.moveTab(targetTabId, oldIndex).catch(() => {})
+          await api.moveTab(newTabId, oldIndex).catch(() => {})
         }
 
         const tryAttach = () => {
           if (oldSiblingAnchorId != null) {
-            treeController.moveTab(targetTabId, oldSiblingAnchorId, isBefore ? 'before' : 'after', state.tabs).catch(() => {})
+            treeController.moveTab(newTabId, oldSiblingAnchorId, isBefore ? 'before' : 'after', state.tabs).catch(() => {})
           } else if (oldParentId != null) {
-            treeController.moveTab(targetTabId, oldParentId, 'inside', state.tabs).catch(() => {})
+            treeController.moveTab(newTabId, oldParentId, 'inside', state.tabs).catch(() => {})
           }
         }
 
@@ -2431,15 +2431,38 @@ function createTabStore(api) {
       }
     },
 
-    // Hibernate (discard) tabs to free memory.
+    // Hibernate (discard) background tabs without switching focus away from the active tab.
+    // On a collapsed branch, hibernate the parent and all non-active descendants;
+    // on an expanded parent, hibernate only the clicked tab.
     async hibernateSelection(tabId, selectedIds) {
       if (!api.discardTab) return
-      const targetIds = getActionTargetIds(tabId, selectedIds)
-      for (const id of targetIds) {
-        const tab = getTabById(id)
-        if (tab && !tab.active) {
-          await this.discardTabSafely(id)
+      const baseIds = getActionTargetIds(tabId, selectedIds)
+      const targetIds = []
+      const seen = new Set()
+
+      for (const id of baseIds) {
+        const expandedIds = typeof treeController.getCloseTargetIds === 'function'
+          ? treeController.getCloseTargetIds(id)
+          : []
+        const idsToQueue = expandedIds.length > 0 ? expandedIds : [id]
+        for (const targetId of idsToQueue) {
+          if (seen.has(targetId)) continue
+          seen.add(targetId)
+          targetIds.push(targetId)
         }
+      }
+
+      let discardedAny = false
+      for (const id of targetIds.slice().reverse()) {
+        const tab = getTabById(id)
+        if (tab && !tab.active && !tab.discarded) {
+          await this.discardTabSafely(id)
+          discardedAny = true
+        }
+      }
+
+      if (discardedAny) {
+        await syncTabs({ preserveContext: true }, 'hibernate-selection')
       }
     },
 

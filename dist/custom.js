@@ -7698,34 +7698,34 @@ function createTabStore(api) {
           oldSiblingAnchorId = siblings[1].id
           isBefore = true
         }
-      }
-
-      if (oldSiblingAnchorId != null) {
-        treeController.registerExpectedCreation({
-          kind: 'sibling',
-          parentTabId: oldSiblingAnchorId,
-          position: isBefore ? 'before' : 'after'
-        })
-      } else if (oldParentId != null) {
-        treeController.registerExpectedCreation({
-          kind: 'child',
-          parentTabId: oldParentId
-        })
+      } else if (typeof treeController.getParentId === 'function') {
+        oldParentId = treeController.getParentId(id)
       }
 
       const newTabId = await api.discardTab(id)
-      const targetTabId = newTabId || id
+      if (newTabId && newTabId !== id) {
+        if (oldSiblingAnchorId != null) {
+          treeController.registerExpectedCreation({
+            kind: 'sibling',
+            parentTabId: oldSiblingAnchorId,
+            position: isBefore ? 'before' : 'after'
+          })
+        } else if (oldParentId != null) {
+          treeController.registerExpectedCreation({
+            kind: 'child',
+            parentTabId: oldParentId
+          })
+        }
 
-      if (targetTabId) {
         if (api.moveTab && oldIndex != null) {
-          await api.moveTab(targetTabId, oldIndex).catch(() => {})
+          await api.moveTab(newTabId, oldIndex).catch(() => {})
         }
 
         const tryAttach = () => {
           if (oldSiblingAnchorId != null) {
-            treeController.moveTab(targetTabId, oldSiblingAnchorId, isBefore ? 'before' : 'after', state.tabs).catch(() => {})
+            treeController.moveTab(newTabId, oldSiblingAnchorId, isBefore ? 'before' : 'after', state.tabs).catch(() => {})
           } else if (oldParentId != null) {
-            treeController.moveTab(targetTabId, oldParentId, 'inside', state.tabs).catch(() => {})
+            treeController.moveTab(newTabId, oldParentId, 'inside', state.tabs).catch(() => {})
           }
         }
 
@@ -7768,15 +7768,38 @@ function createTabStore(api) {
       }
     },
 
-    // Hibernate (discard) tabs to free memory.
+    // Hibernate (discard) background tabs without switching focus away from the active tab.
+    // On a collapsed branch, hibernate the parent and all non-active descendants;
+    // on an expanded parent, hibernate only the clicked tab.
     async hibernateSelection(tabId, selectedIds) {
       if (!api.discardTab) return
-      const targetIds = getActionTargetIds(tabId, selectedIds)
-      for (const id of targetIds) {
-        const tab = getTabById(id)
-        if (tab && !tab.active) {
-          await this.discardTabSafely(id)
+      const baseIds = getActionTargetIds(tabId, selectedIds)
+      const targetIds = []
+      const seen = new Set()
+
+      for (const id of baseIds) {
+        const expandedIds = typeof treeController.getCloseTargetIds === 'function'
+          ? treeController.getCloseTargetIds(id)
+          : []
+        const idsToQueue = expandedIds.length > 0 ? expandedIds : [id]
+        for (const targetId of idsToQueue) {
+          if (seen.has(targetId)) continue
+          seen.add(targetId)
+          targetIds.push(targetId)
         }
+      }
+
+      let discardedAny = false
+      for (const id of targetIds.slice().reverse()) {
+        const tab = getTabById(id)
+        if (tab && !tab.active && !tab.discarded) {
+          await this.discardTabSafely(id)
+          discardedAny = true
+        }
+      }
+
+      if (discardedAny) {
+        await syncTabs({ preserveContext: true }, 'hibernate-selection')
       }
     },
 
@@ -11317,6 +11340,63 @@ function renderSavedTreeMenuItem(tree) {
   `
 }
 
+function hasHibernateableTarget(tab, state, selectedCount) {
+  if (!tab) return false
+  const pinnedTabs = Array.isArray(state && state.pinnedTabs) ? state.pinnedTabs : []
+  const regularTabs = Array.isArray(state && state.tabs) ? state.tabs : []
+  const allTabs = pinnedTabs.concat(regularTabs)
+  const tabsById = new Map(allTabs.map(t => [t.id, t]))
+  const treeItems = Array.isArray(state && state.treeTabs) ? state.treeTabs : []
+  const treeItemById = new Map(treeItems.map(item => [item.id, item]))
+  const selectedIds = Array.isArray(state && state.selectedIds) ? state.selectedIds : []
+
+  const baseIds = selectedCount > 1 && selectedIds.includes(tab.id)
+    ? selectedIds
+    : [tab.id]
+
+  const childrenByParentNodeId = new Map()
+  for (const t of regularTabs) {
+    const svbTree = t && t.vivExtData && typeof t.vivExtData === 'object' ? t.vivExtData.svbTree : null
+    const parentNodeId = svbTree && typeof svbTree.parentNodeId === 'string' ? svbTree.parentNodeId : null
+    if (!parentNodeId) continue
+    if (!childrenByParentNodeId.has(parentNodeId)) childrenByParentNodeId.set(parentNodeId, [])
+    childrenByParentNodeId.get(parentNodeId).push(t)
+  }
+
+  for (const id of baseIds) {
+    const rootTab = tabsById.get(id) || (id === tab.id ? tab : null)
+    if (!rootTab) continue
+    if (selectedCount <= 1 && rootTab.active) continue
+
+    const item = treeItemById.get(id)
+    const rootSvb = rootTab.vivExtData && typeof rootTab.vivExtData === 'object' ? rootTab.vivExtData.svbTree : null
+    const isCollapsed = !!(item ? item.collapsed : (rootSvb && rootSvb.collapsed))
+
+    if (!isCollapsed) {
+      if (!rootTab.active && !rootTab.discarded) return true
+      continue
+    }
+
+    const queue = [rootTab]
+    const visited = new Set()
+    while (queue.length > 0) {
+      const current = queue.shift()
+      if (!current || visited.has(current.id)) continue
+      visited.add(current.id)
+      if (!current.active && !current.discarded) return true
+      const svb = current.vivExtData && typeof current.vivExtData === 'object' ? current.vivExtData.svbTree : null
+      const nodeId = svb && typeof svb.nodeId === 'string' ? svb.nodeId : null
+      if (nodeId && childrenByParentNodeId.has(nodeId)) {
+        for (const child of childrenByParentNodeId.get(nodeId)) {
+          queue.push(child)
+        }
+      }
+    }
+  }
+
+  return false
+}
+
 function renderContextMenu(tab, state, contextMenu) {
   if (!contextMenu || !tab) return ''
   const selectedIds = Array.isArray(state.selectedIds) ? state.selectedIds : []
@@ -11368,7 +11448,10 @@ function renderContextMenu(tab, state, contextMenu) {
     <div class="svb-menu__separator"></div>
     ${renderContextMenuColorItem('', 'Clear Color', currentColorKey)}
   `
+  const hibernateLabel = selectedCount > 1 ? `Selected Tabs (${selectedCount})` : 'This Tab'
+  const hibernateDisabled = !hasHibernateableTarget(tab, state, selectedCount)
   const hibernateSubmenu = `
+    ${renderContextMenuItem({ action: 'hibernate', icon: 'sleep', label: hibernateLabel, disabled: hibernateDisabled })}
     ${renderContextMenuItem({ action: 'hibernate-active', icon: 'sleep', label: 'Active Tab' })}
     ${renderContextMenuItem({ action: 'hibernate-other', icon: 'sleep', label: 'Other Tabs' })}
   `
