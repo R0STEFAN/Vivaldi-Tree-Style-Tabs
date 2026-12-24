@@ -1,3 +1,12 @@
+# Release Notes (v2.4.2)
+
+## 🛠️ Fixes & Improvements
+
+* **Background Tab Hibernation (`This Tab` / `Selected Tabs`)**: Added `This Tab` / `Selected Tabs` to the `Hibernate` context menu to discard background tabs directly without switching focus, disabled when the target is active or already discarded.
+* **Collapsed vs. Expanded Tree Hibernation**: Hibernating a collapsed parent now discards the parent and all non-active descendants while preserving collapsed state; hibernating an expanded parent discards only the parent tab.
+
+---
+
 # Release Notes (v2.4.1)
 
 ## 🛠️ Fixes & Improvements
