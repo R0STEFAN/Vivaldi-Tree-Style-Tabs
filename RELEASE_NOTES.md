@@ -1,11 +1,11 @@
-# Release Notes (v2.4.2)
+# Release Notes (v2.5.0)
 
-## 🚀 What's Fixed in v2.4.2
+## ✨ What's New in v2.5.0
 
-* **Background Tab Hibernation (`This Tab` / `Selected Tabs`)**: Fixed the `Hibernate` context menu to allow hibernating background or multi-selected tabs directly without switching away from the active tab, properly disabling the option on active or already-discarded tabs.
-* **Collapsed vs. Expanded Tree Hibernation**: Fixed hibernation on collapsed branches to discard the parent and all non-active descendants while keeping the branch collapsed, whereas hibernating an expanded parent discards only the parent tab.
+* **AI Grouping Toggle**: Added an **AI Tab Grouping** switch in Settings (disabled by default) that hides both the AI settings and the toolbar button when off.
+* **Multi-Provider AI Support**: Added **Coarena** and **OpenRouter (Free)** alongside **Google Gemini**, with automatic model fetching when an API key is entered.
 
 ---
 
 ## 📦 Automated Tests
-* Full test suite passing with **164 automated unit and integration tests**.
+* Full test suite passing with **175 automated unit and integration tests**.

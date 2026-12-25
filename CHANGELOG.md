@@ -1,3 +1,12 @@
+# Release Notes (v2.5.0)
+
+## ✨ New Features
+
+* **AI Grouping Toggle**: Added an **AI Tab Grouping** switch in Settings (disabled by default) that hides the AI settings section and panel button when off.
+* **Multi-Provider AI Support**: Added **Coarena** and **OpenRouter (Free)** alongside **Google Gemini**, with automatic model fetching upon entering an API key.
+
+---
+
 # Release Notes (v2.4.2)
 
 ## 🛠️ Fixes & Improvements
