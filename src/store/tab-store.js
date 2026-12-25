@@ -2,7 +2,7 @@ const { settingsStore } = require('../store/settings-store.js')
 const { createTreeController } = require('../controllers/tree-controller.js')
 const { createNativeReconcile } = require('../controllers/native-reconcile.js')
 const { generateFolderPageUrl } = require('../ui/folder-page.js')
-const { groupTabsWithGemini } = require('../services/gemini-api.js')
+const { groupTabsWithAI, getProviderConfig } = require('../services/ai-api.js')
 
 const TREE_NAMESPACE_KEY = 'svbTree'
 
@@ -1834,7 +1834,9 @@ function createTabStore(api) {
     },
 
     async aiGroupTabs(options = {}) {
-      const apiKey = settingsStore.get('geminiApiKey')
+      const providerId = settingsStore.get('aiProvider') || 'gemini'
+      const providerConfig = getProviderConfig(providerId)
+      const apiKey = settingsStore.get(providerConfig.keySetting)
       if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
         return { success: false, reason: 'missing-key' }
       }
@@ -1864,13 +1866,14 @@ function createTabStore(api) {
         return { success: false, reason: 'not-enough-tabs', count: candidateTabs.length }
       }
 
-      const model = settingsStore.get('geminiModel') || 'gemini-2.5-flash'
+      const model = settingsStore.get(providerConfig.modelSetting) || providerConfig.defaultModel
       const language = settingsStore.get('geminiFolderLanguage') || 'uk'
       const fetchFn = options.fetchFn || globalThis.fetch
 
       let result
       try {
-        result = await groupTabsWithGemini({
+        result = await groupTabsWithAI({
+          provider: providerConfig.id,
           apiKey,
           model,
           language,
@@ -1879,7 +1882,7 @@ function createTabStore(api) {
           fetchFn,
         })
       } catch (error) {
-        console.error('[svb-ai] gemini grouping failed', error)
+        console.error(`[svb-ai] ${providerConfig.id} grouping failed`, error)
         return { success: false, reason: 'api-error', error: error.message }
       }
 

@@ -9,8 +9,17 @@ const DEFAULT_SETTINGS = {
   autoCloseTabsDays: 0,
   newTabPlacement: 'bottom',
   autoHideMode: 'full',
+  aiGroupingEnabled: false,
+  aiProvider: 'gemini',
   geminiApiKey: '',
   geminiModel: 'gemini-2.5-flash',
+  geminiAvailableModels: [],
+  coarenaApiKey: '',
+  coarenaModel: 'claude-haiku-5-5',
+  coarenaAvailableModels: [],
+  openrouterApiKey: '',
+  openrouterModel: 'openrouter/free',
+  openrouterAvailableModels: [],
   geminiFolderLanguage: 'uk',
 }
 

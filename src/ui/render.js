@@ -2,7 +2,7 @@ const { settingsStore } = require('../store/settings-store.js')
 const { computeRoundedGuideMap } = require('../store/tree-selectors.js')
 const { syncPinnedGrid } = require('./pinned-grid.js')
 const { syncWorkspaceStrip } = require('./workspace-strip.js')
-const { fetchAvailableModels } = require('../services/gemini-api.js')
+const { AI_PROVIDERS, getProviderConfig, fetchProviderModels } = require('../services/ai-api.js')
 
 function getTabHoverTitle(tab, isActive) {
   let title = tab.title || ''
@@ -898,6 +898,12 @@ function createSidebarRenderer(options) {
   let previousIsAiGroupingInProgress = false
   let previousNewTabPlacement = null
   let previousTreeLineStyle = null
+  let previousAiGroupingEnabled = null
+  let previousAiProvider = null
+  let aiModelFetchTimer = null
+  let aiModelFetchSeq = 0
+  const lastFetchedKeyByProvider = new Map()
+  const aiModelStatusByProvider = new Map()
   let previousSelectedIds = []
   let previousDraggedIds = []
   let previousDropTargetId = null
@@ -1200,44 +1206,56 @@ function createSidebarRenderer(options) {
             </div>
 
             <div class="svb-settings-section-divider"></div>
-            <div class="svb-settings-title-sub">AI Tab Grouping (Gemini)</div>
-
-            <div class="svb-settings-group">
-              <div class="svb-settings-label-row">
-                <label class="svb-settings-label" for="svb-gemini-key">Gemini API Key</label>
-                <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="svb-settings-link">Get Free Key</a>
-              </div>
-              <input type="password" id="svb-gemini-key" name="geminiApiKey" class="svb-settings-input" placeholder="AIzaSy..." autocomplete="off" spellcheck="false">
-              <div class="svb-settings-key-actions">
-                <button type="button" class="svb-settings-button-small" data-role="toggle-key-visibility" title="Show / Hide key">👁 Show key</button>
-              </div>
+            <div class="svb-settings-toggle-row">
+              <span class="svb-settings-title-sub">AI Tab Grouping</span>
+              <label class="svb-toggle" title="Enable or disable AI Tab Grouping">
+                <input type="checkbox" name="aiGroupingEnabled" aria-label="Enable AI Tab Grouping">
+                <span class="svb-toggle__track"></span>
+              </label>
             </div>
 
-            <div class="svb-settings-group">
-              <div class="svb-settings-label-row">
-                <label class="svb-settings-label">Model</label>
-                <button type="button" class="svb-settings-link-btn" data-role="refresh-gemini-models" title="Fetch models from API">↻ Refresh</button>
+            <div class="svb-ai-settings-body" style="display:none">
+              <div class="svb-settings-group">
+                <label class="svb-settings-label" for="svb-ai-provider">AI Service</label>
+                <select id="svb-ai-provider" name="aiProvider" class="svb-settings-select">
+                  <option value="gemini">Google Gemini</option>
+                  <option value="coarena">Coarena</option>
+                  <option value="openrouter">OpenRouter (Free)</option>
+                </select>
               </div>
-              <select name="geminiModel" class="svb-settings-select">
-                <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended)</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-                <option value="gemini-1.5-flash">gemini-1.5-flash</option>
-                <option value="gemini-1.5-flash-8b">gemini-1.5-flash-8b</option>
-                <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-              </select>
-            </div>
 
-            <div class="svb-settings-group">
-              <label class="svb-settings-label">Folder Naming Language</label>
-              <select name="geminiFolderLanguage" class="svb-settings-select">
-                <option value="uk">Українська</option>
-                <option value="en">English</option>
-                <option value="de">Deutsch</option>
-                <option value="pl">Polski</option>
-                <option value="es">Español</option>
-                <option value="fr">Français</option>
-                <option value="auto">Auto (Match content)</option>
-              </select>
+              <div class="svb-settings-group">
+                <div class="svb-settings-label-row">
+                  <label class="svb-settings-label" for="svb-ai-key" data-role="ai-key-label">Google Gemini API Key</label>
+                  <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="svb-settings-link" data-role="ai-key-link">Get Free Key</a>
+                </div>
+                <input type="password" id="svb-ai-key" data-role="ai-api-key-input" class="svb-settings-input" placeholder="AIzaSy..." autocomplete="off" spellcheck="false">
+                <div class="svb-settings-key-actions">
+                  <button type="button" class="svb-settings-button-small" data-role="toggle-key-visibility" title="Show / Hide key">👁 Show key</button>
+                </div>
+              </div>
+
+              <div class="svb-settings-group">
+                <div class="svb-settings-label-row">
+                  <label class="svb-settings-label" for="svb-ai-model">Model</label>
+                  <button type="button" class="svb-settings-link-btn" data-role="refresh-ai-models" title="Fetch models from API">↻ Refresh</button>
+                </div>
+                <select id="svb-ai-model" data-role="ai-model-select" class="svb-settings-select"></select>
+                <div class="svb-settings-status" data-role="ai-models-status" aria-live="polite"></div>
+              </div>
+
+              <div class="svb-settings-group">
+                <label class="svb-settings-label">Folder Naming Language</label>
+                <select name="geminiFolderLanguage" class="svb-settings-select">
+                  <option value="uk">Українська</option>
+                  <option value="en">English</option>
+                  <option value="de">Deutsch</option>
+                  <option value="pl">Polski</option>
+                  <option value="es">Español</option>
+                  <option value="fr">Français</option>
+                  <option value="auto">Auto (Match content)</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
@@ -1495,6 +1513,144 @@ function createSidebarRenderer(options) {
     syncWorkspaceStrip(currentShell.workspaceBar)
   }
 
+  function getAiModelsForProvider(providerId, settings) {
+    const config = getProviderConfig(providerId)
+    const saved = settings && Array.isArray(settings[config.modelsSetting]) ? settings[config.modelsSetting] : []
+    return saved.length > 0 ? saved : config.fallbackModels
+  }
+
+  function renderAiModelOptions(selectEl, providerId, models, selectedModel) {
+    if (!selectEl) return
+    const config = getProviderConfig(providerId)
+    const list = Array.isArray(models) && models.length > 0 ? models.slice() : config.fallbackModels.slice()
+    const targetModel = selectedModel || config.defaultModel
+    if (targetModel && !list.includes(targetModel)) {
+      list.unshift(targetModel)
+    }
+    selectEl.innerHTML = list.map(m => {
+      const label = m === config.defaultModel ? `${m} (Recommended)` : m
+      return `<option value="${escapeHtml(m)}">${escapeHtml(label)}</option>`
+    }).join('')
+    selectEl.value = targetModel
+  }
+
+  function syncAiSettingsControls(currentShell, settings) {
+    if (!currentShell || !currentShell.settingsView) return
+    const aiEnabled = !!(settings && settings.aiGroupingEnabled)
+    const aiBody = currentShell.settingsView.querySelector('.svb-ai-settings-body')
+    if (aiBody) {
+      aiBody.style.display = aiEnabled ? '' : 'none'
+    }
+
+    const providerId = (settings && settings.aiProvider) || 'gemini'
+    const config = getProviderConfig(providerId)
+    const keyLabel = currentShell.settingsView.querySelector('[data-role="ai-key-label"]')
+    const keyLink = currentShell.settingsView.querySelector('[data-role="ai-key-link"]')
+    const keyInput = currentShell.settingsView.querySelector('[data-role="ai-api-key-input"]')
+    const modelSelect = currentShell.settingsView.querySelector('[data-role="ai-model-select"]')
+    const statusEl = currentShell.settingsView.querySelector('[data-role="ai-models-status"]')
+
+    if (keyLabel) {
+      keyLabel.textContent = `${config.label} API Key`
+    }
+    if (keyLink) {
+      keyLink.href = config.keyUrl
+      keyLink.textContent = config.keyLinkLabel
+    }
+    if (keyInput) {
+      keyInput.placeholder = config.keyPlaceholder
+      keyInput.dataset.settingKey = config.keySetting
+      if (document.activeElement !== keyInput) {
+        keyInput.value = String((settings && settings[config.keySetting]) || '')
+      }
+    }
+    if (modelSelect) {
+      modelSelect.dataset.settingKey = config.modelSetting
+      const models = getAiModelsForProvider(config.id, settings)
+      const activeModel = (settings && settings[config.modelSetting]) || config.defaultModel
+      renderAiModelOptions(modelSelect, config.id, models, activeModel)
+    }
+    if (statusEl) {
+      const status = aiModelStatusByProvider.get(config.id)
+      statusEl.textContent = status ? status.text : ''
+      statusEl.className = status && status.tone ? `svb-settings-status is-${status.tone}` : 'svb-settings-status'
+    }
+  }
+
+  async function loadModelsForProvider(providerId, rawKey, { autoTriggered = false } = {}) {
+    const config = getProviderConfig(providerId)
+    const apiKey = typeof rawKey === 'string' ? rawKey.trim() : ''
+    const statusEl = shell && shell.settingsView ? shell.settingsView.querySelector('[data-role="ai-models-status"]') : null
+    const refreshBtn = shell && shell.settingsView ? shell.settingsView.querySelector('[data-role="refresh-ai-models"]') : null
+    const modelSelect = shell && shell.settingsView ? shell.settingsView.querySelector('[data-role="ai-model-select"]') : null
+
+    if (!apiKey) {
+      if (!autoTriggered && statusEl) {
+        const msg = `Enter ${config.label} API key first`
+        aiModelStatusByProvider.set(config.id, { text: msg, tone: 'error' })
+        statusEl.textContent = msg
+        statusEl.className = 'svb-settings-status is-error'
+      }
+      return
+    }
+
+    if (autoTriggered && lastFetchedKeyByProvider.get(config.id) === apiKey) {
+      return
+    }
+
+    const seq = ++aiModelFetchSeq
+    lastFetchedKeyByProvider.set(config.id, apiKey)
+    aiModelStatusByProvider.set(config.id, { text: 'Fetching models...', tone: 'loading' })
+
+    if (refreshBtn) {
+      refreshBtn.textContent = '⏳ Loading...'
+      refreshBtn.disabled = true
+    }
+    if (statusEl && (settingsStore.get('aiProvider') || 'gemini') === config.id) {
+      statusEl.textContent = 'Fetching models...'
+      statusEl.className = 'svb-settings-status is-loading'
+    }
+
+    try {
+      const models = await fetchProviderModels(config.id, apiKey, globalThis.fetch, { strict: true })
+      if (!Array.isArray(models) || models.length === 0) return
+
+      const currentStoredKey = String(settingsStore.get(config.keySetting) || '').trim()
+      if (currentStoredKey === apiKey) {
+        settingsStore.set(config.modelsSetting, models.slice())
+        const currentModel = settingsStore.get(config.modelSetting)
+        const nextModel = models.includes(currentModel) ? currentModel : models[0]
+        if (nextModel !== currentModel) {
+          settingsStore.set(config.modelSetting, nextModel)
+        }
+        aiModelStatusByProvider.set(config.id, { text: `✓ Loaded ${models.length} models`, tone: 'success' })
+
+        if (seq === aiModelFetchSeq && (settingsStore.get('aiProvider') || 'gemini') === config.id) {
+          if (modelSelect) {
+            renderAiModelOptions(modelSelect, config.id, models, nextModel)
+          }
+          if (statusEl) {
+            statusEl.textContent = `✓ Loaded ${models.length} models`
+            statusEl.className = 'svb-settings-status is-success'
+          }
+        }
+      }
+    } catch (error) {
+      lastFetchedKeyByProvider.delete(config.id)
+      const errText = `✕ ${error && error.message ? error.message : 'Failed to fetch models'}`
+      aiModelStatusByProvider.set(config.id, { text: errText, tone: 'error' })
+      if (seq === aiModelFetchSeq && statusEl && (settingsStore.get('aiProvider') || 'gemini') === config.id) {
+        statusEl.textContent = errText
+        statusEl.className = 'svb-settings-status is-error'
+      }
+    } finally {
+      if (refreshBtn && seq === aiModelFetchSeq) {
+        refreshBtn.textContent = '↻ Refresh'
+        refreshBtn.disabled = false
+      }
+    }
+  }
+
   function updateShellControls(currentShell, state, treeTabs = (latestTreeTabs || (state && state.treeTabs) || [])) {
     const safeTreeTabs = Array.isArray(treeTabs) ? treeTabs : (state && Array.isArray(state.treeTabs) ? state.treeTabs : [])
     const totalTabs = state ? state.pinnedTabs.length + state.tabs.length : 0
@@ -1503,7 +1659,10 @@ function createSidebarRenderer(options) {
     currentShell.collapseAllButton.className = `svb-icon-button${canCollapseAll ? '' : ' is-disabled'}`
     currentShell.collapseAllButton.disabled = !canCollapseAll
     currentShell.collapseAllButton.innerHTML = renderCollapseAllIcon()
+    const aiEnabled = !!settingsStore.get('aiGroupingEnabled')
+    const providerConfig = getProviderConfig(settingsStore.get('aiProvider') || 'gemini')
     if (currentShell.aiGroupButton) {
+      currentShell.aiGroupButton.style.display = aiEnabled ? '' : 'none'
       if (isAiGroupingInProgress) {
         currentShell.aiGroupButton.className = 'svb-icon-button is-loading'
         currentShell.aiGroupButton.disabled = true
@@ -1513,7 +1672,7 @@ function createSidebarRenderer(options) {
         currentShell.aiGroupButton.className = 'svb-icon-button'
         currentShell.aiGroupButton.disabled = false
         currentShell.aiGroupButton.innerHTML = renderSparklesIcon()
-        currentShell.aiGroupButton.title = 'AI: Group tabs into folders (Gemini)'
+        currentShell.aiGroupButton.title = `AI: Group tabs into folders (${providerConfig.label})`
       }
     }
     currentShell.pinButton.className = `svb-icon-button${state.panelPinned ? ' is-active' : ''}`
@@ -1548,6 +1707,7 @@ function createSidebarRenderer(options) {
           }
         }
       }
+      syncAiSettingsControls(currentShell, settings)
     }
   }
 
@@ -2320,13 +2480,15 @@ function createSidebarRenderer(options) {
     if (role === 'ai-group-tabs') {
       event.preventDefault()
       event.stopPropagation()
-      const apiKey = settingsStore.get('geminiApiKey')
-      if (!apiKey || !apiKey.trim()) {
-        showToast('⚠️ Please enter a Gemini API Key in Settings.', 'warning', 4000)
+      if (!settingsStore.get('aiGroupingEnabled')) return
+      const providerConfig = getProviderConfig(settingsStore.get('aiProvider') || 'gemini')
+      const apiKey = settingsStore.get(providerConfig.keySetting)
+      if (!apiKey || !String(apiKey).trim()) {
+        showToast(`⚠️ Please enter a ${providerConfig.label} API Key in Settings.`, 'warning', 4000)
         isSettingsOpen = true
         renderCurrent()
         setTimeout(() => {
-          const input = root.querySelector('.svb-settings-view input[name="geminiApiKey"]')
+          const input = root.querySelector('.svb-settings-view [data-role="ai-api-key-input"]')
           if (input) {
             input.focus()
             input.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -2363,7 +2525,8 @@ function createSidebarRenderer(options) {
             }
           } else {
             if (res.reason === 'missing-key') {
-              showToast('⚠️ Please enter a Gemini API Key in Settings.', 'warning', 4000)
+              const activeProvider = getProviderConfig(settingsStore.get('aiProvider') || 'gemini')
+              showToast(`⚠️ Please enter a ${activeProvider.label} API Key in Settings.`, 'warning', 4000)
               isSettingsOpen = true
             } else if (res.reason === 'not-enough-tabs') {
               showToast('⚠️ At least 2 tabs are required for AI grouping.', 'warning', 3500)
@@ -2394,7 +2557,7 @@ function createSidebarRenderer(options) {
     if (role === 'toggle-key-visibility') {
       event.preventDefault()
       event.stopPropagation()
-      const keyInput = shell && shell.settingsView ? shell.settingsView.querySelector('input[name="geminiApiKey"]') : null
+      const keyInput = shell && shell.settingsView ? shell.settingsView.querySelector('[data-role="ai-api-key-input"]') : null
       const btn = event.target.closest('[data-role="toggle-key-visibility"]')
       if (keyInput) {
         const isPassword = keyInput.type === 'password'
@@ -2405,30 +2568,13 @@ function createSidebarRenderer(options) {
       }
       return
     }
-    if (role === 'refresh-gemini-models') {
+    if (role === 'refresh-ai-models') {
       event.preventDefault()
       event.stopPropagation()
-      const apiKey = settingsStore.get('geminiApiKey')
-      if (!apiKey || !apiKey.trim()) return
-      const btn = event.target.closest('[data-role="refresh-gemini-models"]')
-      if (btn) btn.textContent = '⏳ Loading...'
-      fetchAvailableModels(apiKey)
-        .then(models => {
-          const select = shell && shell.settingsView ? shell.settingsView.querySelector('select[name="geminiModel"]') : null
-          if (select && models.length > 0) {
-            const currentVal = settingsStore.get('geminiModel')
-            select.innerHTML = models.map(m => `<option value="${m}">${m}${m === 'gemini-2.5-flash' ? ' (Recommended)' : ''}</option>`).join('')
-            if (models.includes(currentVal)) {
-              select.value = currentVal
-            } else {
-              select.value = models[0]
-              settingsStore.set('geminiModel', models[0])
-            }
-          }
-        })
-        .finally(() => {
-          if (btn) btn.textContent = '↻ Refresh'
-        })
+      const providerConfig = getProviderConfig(settingsStore.get('aiProvider') || 'gemini')
+      const keyInput = shell && shell.settingsView ? shell.settingsView.querySelector('[data-role="ai-api-key-input"]') : null
+      const apiKey = keyInput ? keyInput.value : settingsStore.get(providerConfig.keySetting)
+      void loadModelsForProvider(providerConfig.id, apiKey, { autoTriggered: false })
       return
     }
     if (role === 'collapse-all') {
@@ -2445,23 +2591,83 @@ function createSidebarRenderer(options) {
     if (role === 'toggle-settings') {
       isSettingsOpen = !isSettingsOpen
       renderCurrent()
+      if (isSettingsOpen && settingsStore.get('aiGroupingEnabled')) {
+        const providerConfig = getProviderConfig(settingsStore.get('aiProvider') || 'gemini')
+        const savedKey = String(settingsStore.get(providerConfig.keySetting) || '').trim()
+        const savedModels = settingsStore.get(providerConfig.modelsSetting)
+        if (savedKey && (!Array.isArray(savedModels) || savedModels.length === 0)) {
+          void loadModelsForProvider(providerConfig.id, savedKey, { autoTriggered: true })
+        }
+      }
     }
   }, eventOptions)
 
   root.addEventListener('change', event => {
     const field = event.target.closest('.svb-settings-view input, .svb-settings-view select')
-    if (!field || !field.name) return
+    if (!field) return
+    const settingKey = field.name || field.dataset.settingKey
+    if (!settingKey) return
 
     const rawValue = field.type === 'checkbox' ? field.checked : field.value
-    const value = field.name === 'autoCloseTabsDays' ? Number(rawValue) : rawValue
-    settingsStore.set(field.name, value)
+    const value = settingKey === 'autoCloseTabsDays' ? Number(rawValue) : rawValue
+    settingsStore.set(settingKey, value)
     renderCurrent()
+
+    if (field.dataset.role === 'ai-api-key-input') {
+      if (aiModelFetchTimer) {
+        clearTimeout(aiModelFetchTimer)
+        aiModelFetchTimer = null
+      }
+      const trimmedKey = String(value || '').trim()
+      if (trimmedKey) {
+        const providerId = settingsStore.get('aiProvider') || 'gemini'
+        void loadModelsForProvider(providerId, trimmedKey, { autoTriggered: true })
+      }
+    } else if (settingKey === 'aiProvider' || (settingKey === 'aiGroupingEnabled' && value === true)) {
+      const providerConfig = getProviderConfig(settingsStore.get('aiProvider') || 'gemini')
+      const savedKey = String(settingsStore.get(providerConfig.keySetting) || '').trim()
+      const savedModels = settingsStore.get(providerConfig.modelsSetting)
+      if (savedKey && (!Array.isArray(savedModels) || savedModels.length === 0)) {
+        void loadModelsForProvider(providerConfig.id, savedKey, { autoTriggered: true })
+      }
+    }
   }, eventOptions)
 
   root.addEventListener('input', event => {
     const field = event.target.closest('.svb-settings-view input[type="password"], .svb-settings-view input[type="text"]')
-    if (!field || !field.name) return
-    settingsStore.set(field.name, field.value.trim())
+    if (!field) return
+    const settingKey = field.name || field.dataset.settingKey
+    if (!settingKey) return
+    const trimmedKey = field.value.trim()
+    settingsStore.set(settingKey, trimmedKey)
+
+    if (field.dataset.role === 'ai-api-key-input') {
+      if (aiModelFetchTimer) {
+        clearTimeout(aiModelFetchTimer)
+        aiModelFetchTimer = null
+      }
+      const providerConfig = getProviderConfig(settingsStore.get('aiProvider') || 'gemini')
+      if (!trimmedKey) {
+        aiModelStatusByProvider.delete(providerConfig.id)
+        lastFetchedKeyByProvider.delete(providerConfig.id)
+        const statusEl = shell && shell.settingsView ? shell.settingsView.querySelector('[data-role="ai-models-status"]') : null
+        if (statusEl) {
+          statusEl.textContent = ''
+          statusEl.className = 'svb-settings-status'
+        }
+        return
+      }
+      if (trimmedKey.length >= 8) {
+        const activeProviderId = providerConfig.id
+        aiModelFetchTimer = setTimeout(() => {
+          aiModelFetchTimer = null
+          void loadModelsForProvider(activeProviderId, trimmedKey, { autoTriggered: true })
+        }, 500)
+        if (typeof aiModelFetchTimer.unref === 'function') {
+          aiModelFetchTimer.unref()
+        }
+      }
+    }
   }, eventOptions)
 
   root.addEventListener('dblclick', event => {
@@ -2936,6 +3142,10 @@ function createSidebarRenderer(options) {
       const newTabPlacementChanged = currentNewTabPlacement !== previousNewTabPlacement
       const currentTreeLineStyle = settingsStore.get('treeLineStyle') || 'classic'
       const treeLineStyleChanged = currentTreeLineStyle !== previousTreeLineStyle
+      const currentAiGroupingEnabled = !!settingsStore.get('aiGroupingEnabled')
+      const aiGroupingEnabledChanged = currentAiGroupingEnabled !== previousAiGroupingEnabled
+      const currentAiProvider = settingsStore.get('aiProvider') || 'gemini'
+      const aiProviderChanged = currentAiProvider !== previousAiProvider
       const roundedGuides = currentTreeLineStyle === 'rounded'
         ? computeRoundedGuideMap(treeTabs, state.activeTabId)
         : null
@@ -2945,6 +3155,8 @@ function createSidebarRenderer(options) {
       const structureChanged = pinnedFolderChanged
         || newTabPlacementChanged
         || treeLineStyleChanged
+        || aiGroupingEnabledChanged
+        || aiProviderChanged
         || isSettingsOpenChanged
         || !areTabOrdersEqual(previousPinnedTabsSnapshot, state.pinnedTabs)
         || !isSameTreeShape(previousTreeTabsSnapshot, treeTabs)
@@ -3116,6 +3328,8 @@ function createSidebarRenderer(options) {
       previousIsAiGroupingInProgress = isAiGroupingInProgress
       previousNewTabPlacement = currentNewTabPlacement
       previousTreeLineStyle = currentTreeLineStyle
+      previousAiGroupingEnabled = currentAiGroupingEnabled
+      previousAiProvider = currentAiProvider
       previousSelectedIds = visualState.selectedIds.slice()
       previousDraggedIds = visualState.draggedIds.slice()
       previousDropTargetId = visualState.dropTargetId
@@ -3133,6 +3347,10 @@ function createSidebarRenderer(options) {
       if (activeToastTimer) {
         clearTimeout(activeToastTimer)
         activeToastTimer = null
+      }
+      if (aiModelFetchTimer) {
+        clearTimeout(aiModelFetchTimer)
+        aiModelFetchTimer = null
       }
       if (pinnedGridObserver) pinnedGridObserver.disconnect()
       if (workspaceBarObserver) workspaceBarObserver.disconnect()

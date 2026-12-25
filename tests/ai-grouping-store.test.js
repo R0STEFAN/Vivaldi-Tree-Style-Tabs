@@ -377,4 +377,87 @@ describe('TabStore - AI Grouping Orchestrator', () => {
       settingsStore.set('geminiApiKey', '')
     }
   })
+
+  it('uses selected non-Gemini provider (coarena) when aiProvider is set', async () => {
+    settingsStore.set('aiProvider', 'coarena')
+    settingsStore.set('coarenaApiKey', 'coa_test_key')
+    settingsStore.set('coarenaModel', 'claude-haiku-5-5')
+
+    let nextTabId = 400
+    const createdTabs = []
+    const mockTabs = [
+      { id: 31, index: 0, windowId: 1, title: 'Docs A', url: 'https://docs.example.com/a', pinned: false, active: false, vivExtData: { svbTree: { contextKey: 'window:1', nodeId: 'n31', order: 0 } } },
+      { id: 32, index: 1, windowId: 1, title: 'Docs B', url: 'https://docs.example.com/b', pinned: false, active: true, vivExtData: { svbTree: { contextKey: 'window:1', nodeId: 'n32', order: 1 } } },
+    ]
+    const noopUnsub = () => () => {}
+    const mockApi = {
+      getCurrentWindowId: async () => 1,
+      getTabs: async () => mockTabs,
+      queryTabs: (_q, cb) => cb(mockTabs),
+      updateTab: async () => {},
+      closeTabs: async () => {},
+      updateVivExtData: async (tabId, data) => {
+        const t = mockTabs.find(tab => tab.id === tabId)
+        if (t) t.vivExtData = data
+      },
+      createRestoredTab: async (_winId, options) => {
+        const newTab = {
+          id: nextTabId++,
+          index: mockTabs.length,
+          windowId: 1,
+          title: options.vivExtData?.fixedTitle || 'Folder',
+          url: options.url,
+          pinned: false,
+          active: false,
+          vivExtData: options.vivExtData,
+        }
+        mockTabs.push(newTab)
+        createdTabs.push(newTab)
+        return newTab
+      },
+      onCreated: noopUnsub,
+      onUpdated: noopUnsub,
+      onRemoved: noopUnsub,
+      onMoved: noopUnsub,
+      onAttached: noopUnsub,
+      onDetached: noopUnsub,
+      onActivated: noopUnsub,
+      onWindowFocusChanged: noopUnsub,
+      isVivaldi: () => true,
+    }
+
+    let capturedUrl = null
+    const mockFetch = async url => {
+      capturedUrl = url
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  groups: [{ newFolderName: '📚 Docs', color: 'green', tabIds: [31, 32] }],
+                }),
+              },
+            },
+          ],
+        }),
+      }
+    }
+
+    const store = createTabStore(mockApi)
+    try {
+      await store.init()
+      const result = await store.aiGroupTabs({ fetchFn: mockFetch })
+      assert.strictEqual(capturedUrl, 'https://coarena.ai/api/v1/chat/completions')
+      assert.strictEqual(result.success, true)
+      assert.strictEqual(result.count, 2)
+      assert.strictEqual(createdTabs[0].title, '📚 Docs')
+    } finally {
+      store.dispose()
+      settingsStore.set('aiProvider', 'gemini')
+      settingsStore.set('coarenaApiKey', '')
+      settingsStore.set('coarenaModel', 'claude-haiku-5-5')
+    }
+  })
 })

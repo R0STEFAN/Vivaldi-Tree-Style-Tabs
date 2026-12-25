@@ -37,4 +37,23 @@ describe('AI Grouping UI & Toast Notifications', () => {
       'Renderer should track previousIsAiGroupingInProgress and restore shell controls'
     )
   })
+
+  it('defines toggle switch and AI status styles', () => {
+    assert.ok(STYLE_TEXT.includes('.svb-settings-toggle-row'), 'Should define .svb-settings-toggle-row')
+    assert.ok(STYLE_TEXT.includes('.svb-toggle'), 'Should define .svb-toggle switch')
+    assert.ok(STYLE_TEXT.includes('.svb-settings-status'), 'Should define .svb-settings-status')
+  })
+
+  it('gates AI settings section and panel button behind aiGroupingEnabled and lists supported API providers (without opencode)', () => {
+    const renderSrc = fs.readFileSync(path.join(__dirname, '../src/ui/render.js'), 'utf-8')
+    assert.ok(renderSrc.includes('name="aiGroupingEnabled"'), 'Settings should have aiGroupingEnabled toggle')
+    assert.ok(renderSrc.includes('class="svb-ai-settings-body" style="display:none"'), 'AI settings section should start hidden')
+    assert.ok(renderSrc.includes("currentShell.aiGroupButton.style.display = aiEnabled ? '' : 'none'"), 'Panel AI button visibility should follow aiGroupingEnabled')
+    assert.ok(renderSrc.includes('name="aiProvider"'), 'Settings should have aiProvider select')
+    assert.ok(renderSrc.includes('value="gemini"'), 'Settings should include Gemini provider')
+    assert.ok(renderSrc.includes('value="coarena"'), 'Settings should include Coarena provider')
+    assert.ok(renderSrc.includes('value="openrouter"'), 'Settings should include OpenRouter provider')
+    assert.ok(!renderSrc.includes('opencode'), 'Settings must not include opencode')
+    assert.ok(renderSrc.includes('loadModelsForProvider'), 'Settings should auto-fetch models on API key activation')
+  })
 })
