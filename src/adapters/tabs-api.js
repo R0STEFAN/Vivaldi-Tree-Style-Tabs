@@ -162,6 +162,7 @@ function normalizeTab(tab) {
     openerTabId: Number.isFinite(tab.openerTabId) ? tab.openerTabId : null,
     title: getDisplayTitle(tab),
     url: tab.url || '',
+    pendingUrl: tab.pendingUrl || '',
     favIconUrl: getFallbackFaviconUrl(tab),
     active: !!tab.active,
     pinned: !!tab.pinned,

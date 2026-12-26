@@ -800,6 +800,14 @@ function createTabStore(api) {
     lockCurrentContext()
     await activateBeforeCloseIfNeeded(validTargetIds)
     markTabsPreactivatedBeforeClose(validTargetIds)
+    if (typeof treeController.recordClosedTab === 'function') {
+      for (const id of validTargetIds) {
+        const closingTab = getTabById(id)
+        if (closingTab) {
+          treeController.recordClosedTab(closingTab)
+        }
+      }
+    }
     if (typeof treeController.markClosingTab === 'function') {
       treeController.markClosingTab(validTargetIds)
     }
@@ -1636,6 +1644,14 @@ function createTabStore(api) {
       lockCurrentContext()
       await activateBeforeCloseIfNeeded(closeTargetIds)
       markTabsPreactivatedBeforeClose(closeTargetIds)
+      if (typeof treeController.recordClosedTab === 'function') {
+        for (const id of closeTargetIds) {
+          const closingTab = getTabById(id)
+          if (closingTab) {
+            treeController.recordClosedTab(closingTab)
+          }
+        }
+      }
       if (typeof treeController.markClosingTab === 'function') {
         treeController.markClosingTab(closeTargetIds)
       }

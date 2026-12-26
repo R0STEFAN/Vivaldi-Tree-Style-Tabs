@@ -3839,9 +3839,88 @@ function createTreeController(api) {
   const treeStore = createTreeStore()
   const treePersistence = createTreePersistence(api)
   const pendingCreatedTabs = new Map()
+  const pendingRestoreCandidates = new Map()
   const expectedCreations = []
   const recentlyClosedTabs = []
   const closingTabIds = new Set()
+
+  function getTabMatchUrl(tab, pendingCreation) {
+    const candidates = [
+      tab && tab.url,
+      tab && tab.pendingUrl,
+      pendingCreation && pendingCreation.url,
+      pendingCreation && pendingCreation.pendingUrl,
+    ]
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate && candidate !== 'about:blank') {
+        return candidate
+      }
+    }
+    return ''
+  }
+
+  function findClosedTabMatch(tab, pendingCreation, allowNativeIndex = true) {
+    if (recentlyClosedTabs.length === 0) return null
+    const tabUrl = getTabMatchUrl(tab, pendingCreation)
+    let idx = -1
+
+    if (tabUrl && !isStartPageUrl(tabUrl)) {
+      idx = recentlyClosedTabs.findIndex(item => item.url === tabUrl)
+    }
+    if (idx === -1 && tab && tab.title && !isStartPageUrl(tabUrl)) {
+      idx = recentlyClosedTabs.findIndex(item => item.title && item.title === tab.title && !isStartPageUrl(item.url))
+    }
+    if (
+      allowNativeIndex
+      && idx === -1
+      && !isStartPageUrl(tabUrl)
+      && pendingCreation
+      && pendingCreation.nativeIndex != null
+    ) {
+      idx = recentlyClosedTabs.findIndex(c => c.nativeIndex === pendingCreation.nativeIndex && (Date.now() - c.timestamp < 2000))
+    }
+
+    if (idx === -1) return null
+    const matched = recentlyClosedTabs[idx]
+    recentlyClosedTabs.splice(idx, 1)
+    return matched
+  }
+
+  function attachRestoredTab(tabId, matchedClosedTab) {
+    const targetParentId = matchedClosedTab.parentId
+    const hasTargetParent = targetParentId == null || treeStore.hasTab(targetParentId)
+    if (!hasTargetParent) return false
+
+    const prevSiblingId = matchedClosedTab.prevSiblingId !== undefined
+      ? matchedClosedTab.prevSiblingId
+      : (!matchedClosedTab.isBefore ? matchedClosedTab.siblingAnchorId : null)
+    const nextSiblingId = matchedClosedTab.nextSiblingId !== undefined
+      ? matchedClosedTab.nextSiblingId
+      : (matchedClosedTab.isBefore ? matchedClosedTab.siblingAnchorId : null)
+
+    if (
+      prevSiblingId != null
+      && treeStore.hasTab(prevSiblingId)
+      && treeStore.getParentId(prevSiblingId) === targetParentId
+    ) {
+      return treeStore.attachAfter(tabId, prevSiblingId)
+    }
+
+    if (
+      nextSiblingId != null
+      && treeStore.hasTab(nextSiblingId)
+      && treeStore.getParentId(nextSiblingId) === targetParentId
+    ) {
+      return treeStore.attachBefore(tabId, nextSiblingId)
+    }
+
+    if (targetParentId != null) {
+      const childPosition = settingsStore.get('childPosition')
+      return treeStore.attachTab(tabId, targetParentId, childPosition === 'top' ? 0 : undefined)
+    }
+
+    return false
+  }
 
   function markClosingTab(tabIdOrIds) {
     const ids = Array.isArray(tabIdOrIds) ? tabIdOrIds : [tabIdOrIds]
@@ -4064,6 +4143,8 @@ function createTreeController(api) {
         expectedCreation,
         fromPinnedTab: !(expectedCreation && expectedCreation.kind === 'root') && !!(meta && meta.fromPinnedTab),
         nativeIndex: tab.index,
+        url: tab.url || '',
+        pendingUrl: tab.pendingUrl || '',
       }
       pendingCreatedTabs.set(tab.id, record)
       return record
@@ -4074,40 +4155,38 @@ function createTreeController(api) {
     },
 
     recordClosedTab(tab) {
-      if (!tab || !tab.url || tab.pinned) return
+      if (!tab || tab.pinned) return
+      const tabUrl = tab.url || tab.pendingUrl || ''
+      if (!tabUrl) return
       
       const parentId = treeStore.getParentId(tab.id)
       const treeState = treeStore.exportState()
       
-      let siblingAnchorId = null
-      let isBefore = false
+      let prevSiblingId = null
+      let nextSiblingId = null
 
-      if (parentId != null) {
-        const parentNode = treeState.nodesById[parentId]
-        if (parentNode && parentNode.childIds) {
-          const idx = parentNode.childIds.indexOf(tab.id)
-          if (idx > 0) {
-            siblingAnchorId = parentNode.childIds[idx - 1]
-            isBefore = false
-          } else if (idx === 0 && parentNode.childIds.length > 1) {
-            siblingAnchorId = parentNode.childIds[1]
-            isBefore = true
-          }
-        }
-      } else {
-        const idx = treeState.rootIds.indexOf(tab.id)
-        if (idx > 0) {
-          siblingAnchorId = treeState.rootIds[idx - 1]
-          isBefore = false
-        } else if (idx === 0 && treeState.rootIds.length > 1) {
-          siblingAnchorId = treeState.rootIds[1]
-          isBefore = true
-        }
+      const siblingIds = parentId != null
+        ? (treeState.nodesById[parentId] && Array.isArray(treeState.nodesById[parentId].childIds)
+            ? treeState.nodesById[parentId].childIds
+            : [])
+        : (Array.isArray(treeState.rootIds) ? treeState.rootIds : [])
+      const idx = siblingIds.indexOf(tab.id)
+      if (idx > 0) {
+        prevSiblingId = siblingIds[idx - 1]
+      }
+      if (idx !== -1 && idx < siblingIds.length - 1) {
+        nextSiblingId = siblingIds[idx + 1]
       }
 
+      const siblingAnchorId = prevSiblingId != null ? prevSiblingId : nextSiblingId
+      const isBefore = prevSiblingId == null && nextSiblingId != null
+
       recentlyClosedTabs.unshift({
-        url: tab.url,
+        url: tabUrl,
+        title: tab.title || '',
         parentId,
+        prevSiblingId,
+        nextSiblingId,
         siblingAnchorId,
         isBefore,
         nativeIndex: tab.index,
@@ -4121,6 +4200,7 @@ function createTreeController(api) {
 
     handleRemovedTab(tabId) {
       pendingCreatedTabs.delete(tabId)
+      pendingRestoreCandidates.delete(tabId)
       pendingRemovalDirty = treeStore.removeTab(tabId) || pendingRemovalDirty
       if (pendingRemovalDirty) {
         invalidateDerivedView()
@@ -4142,12 +4222,18 @@ function createTreeController(api) {
 
     clearStalePendingCreations(allTabs) {
       const currentTabIds = new Set(allTabs.map(tab => tab.id))
+      const now = Date.now()
       for (const tabId of pendingCreatedTabs.keys()) {
         if (!currentTabIds.has(tabId)) {
           pendingCreatedTabs.delete(tabId)
         }
       }
-      while (expectedCreations.length > 0 && Date.now() - expectedCreations[0].createdAt > 5000) {
+      for (const [tabId, candidate] of pendingRestoreCandidates.entries()) {
+        if (!currentTabIds.has(tabId) || now - candidate.createdAt > 5000) {
+          pendingRestoreCandidates.delete(tabId)
+        }
+      }
+      while (expectedCreations.length > 0 && now - expectedCreations[0].createdAt > 5000) {
         expectedCreations.shift()
       }
     },
@@ -4377,6 +4463,25 @@ function createTreeController(api) {
         return index
       }
 
+      const now = Date.now()
+      for (const [candidateTabId, candidate] of pendingRestoreCandidates.entries()) {
+        const candidateTab = tabsById.get(candidateTabId)
+        if (!candidateTab || !treeStore.hasTab(candidateTabId) || now - candidate.createdAt > 5000) {
+          pendingRestoreCandidates.delete(candidateTabId)
+          continue
+        }
+        const resolvedUrl = getTabMatchUrl(candidateTab, null)
+        if (!resolvedUrl) continue
+
+        pendingRestoreCandidates.delete(candidateTabId)
+        const matched = findClosedTabMatch(candidateTab, candidate, false)
+        if (matched) {
+          const attached = attachRestoredTab(candidateTabId, matched)
+          persistenceDirty = attached || persistenceDirty
+          structuralDirty = attached || structuralDirty
+        }
+      }
+
       for (const tab of liveTabs) {
         if (treeStore.hasTab(tab.id)) continue
 
@@ -4390,21 +4495,15 @@ function createTreeController(api) {
         const expectedCreation = pendingCreation.expectedCreation || null
         let parentId = null
         let matchedClosedTab = null
+        const matchUrl = getTabMatchUrl(tab, pendingCreation)
 
         if (!expectedCreation) {
-          let idx = -1
-          if (tab.url && !isStartPageUrl(tab.url)) {
-            idx = recentlyClosedTabs.findIndex(item => item.url === tab.url)
-          }
-          if (idx === -1 && tab.title) {
-            idx = recentlyClosedTabs.findIndex(item => item.title === tab.title)
-          }
-          if (idx === -1 && pendingCreation.nativeIndex != null) {
-            idx = recentlyClosedTabs.findIndex(c => c.nativeIndex === pendingCreation.nativeIndex && (Date.now() - c.timestamp < 2000))
-          }
-          if (idx !== -1) {
-            matchedClosedTab = recentlyClosedTabs[idx]
-            recentlyClosedTabs.splice(idx, 1)
+          matchedClosedTab = findClosedTabMatch(tab, pendingCreation, true)
+          if (!matchedClosedTab && !matchUrl && recentlyClosedTabs.length > 0) {
+            pendingRestoreCandidates.set(tab.id, {
+              createdAt: Date.now(),
+              nativeIndex: pendingCreation.nativeIndex,
+            })
           }
         }
 
@@ -4414,19 +4513,11 @@ function createTreeController(api) {
         const rootTargetIndex = isTopMode ? topRootTargetIndex : undefined
 
         if (matchedClosedTab) {
-          parentId = matchedClosedTab.parentId
-          if (matchedClosedTab.siblingAnchorId != null && treeStore.hasTab(matchedClosedTab.siblingAnchorId)) {
-            const attached = matchedClosedTab.isBefore
-              ? treeStore.attachBefore(tab.id, matchedClosedTab.siblingAnchorId)
-              : treeStore.attachAfter(tab.id, matchedClosedTab.siblingAnchorId)
-            
-            persistenceDirty = attached || persistenceDirty
-            structuralDirty = attached || structuralDirty
-            if (attached) {
-              pendingCreatedTabs.delete(tab.id)
-              continue
-            }
-          }
+          const attached = attachRestoredTab(tab.id, matchedClosedTab)
+          persistenceDirty = attached || persistenceDirty
+          structuralDirty = attached || structuralDirty
+          pendingCreatedTabs.delete(tab.id)
+          continue
         } else if (expectedCreation && expectedCreation.kind === 'child' && Number.isFinite(expectedCreation.parentTabId)) {
           parentId = expectedCreation.parentTabId
         } else if (expectedCreation && expectedCreation.kind === 'sibling' && Number.isFinite(expectedCreation.parentTabId)) {
@@ -6607,6 +6698,14 @@ function createTabStore(api) {
     lockCurrentContext()
     await activateBeforeCloseIfNeeded(validTargetIds)
     markTabsPreactivatedBeforeClose(validTargetIds)
+    if (typeof treeController.recordClosedTab === 'function') {
+      for (const id of validTargetIds) {
+        const closingTab = getTabById(id)
+        if (closingTab) {
+          treeController.recordClosedTab(closingTab)
+        }
+      }
+    }
     if (typeof treeController.markClosingTab === 'function') {
       treeController.markClosingTab(validTargetIds)
     }
@@ -7443,6 +7542,14 @@ function createTabStore(api) {
       lockCurrentContext()
       await activateBeforeCloseIfNeeded(closeTargetIds)
       markTabsPreactivatedBeforeClose(closeTargetIds)
+      if (typeof treeController.recordClosedTab === 'function') {
+        for (const id of closeTargetIds) {
+          const closingTab = getTabById(id)
+          if (closingTab) {
+            treeController.recordClosedTab(closingTab)
+          }
+        }
+      }
       if (typeof treeController.markClosingTab === 'function') {
         treeController.markClosingTab(closeTargetIds)
       }
@@ -9701,6 +9808,7 @@ function normalizeTab(tab) {
     openerTabId: Number.isFinite(tab.openerTabId) ? tab.openerTabId : null,
     title: getDisplayTitle(tab),
     url: tab.url || '',
+    pendingUrl: tab.pendingUrl || '',
     favIconUrl: getFallbackFaviconUrl(tab),
     active: !!tab.active,
     pinned: !!tab.pinned,
