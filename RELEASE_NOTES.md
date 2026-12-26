@@ -1,11 +1,11 @@
-# Release Notes (v2.5.0)
+# Release Notes (v2.5.1)
 
-## ✨ What's New in v2.5.0
+## 🛠️ Fixes & Improvements
 
-* **AI Grouping Toggle**: Added an **AI Tab Grouping** switch in Settings (disabled by default) that hides both the AI settings and the toolbar button when off.
-* **Multi-Provider AI Support**: Added **Coarena** and **OpenRouter (Free)** alongside **Google Gemini**, with automatic model fetching when an API key is entered.
+* **Reopen Closed Tab Position**: Record tabs closed from the tree panel before removing them from state so **Reopen Closed Tab** restores them to their previous tree position when it is still present.
+* **Reliable Tree & URL Matching**: Fall back to the next sibling if the previous sibling was closed, verify parent/sibling membership to avoid misplacement or ghost nodes, preserve `pendingUrl`, and retry matching when the restored tab URL arrives after initial creation.
 
 ---
 
 ## 📦 Automated Tests
-* Full test suite passing with **175 automated unit and integration tests**.
+* Full test suite passing with **183 automated unit and integration tests**.

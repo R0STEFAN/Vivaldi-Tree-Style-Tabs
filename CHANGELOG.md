@@ -1,3 +1,11 @@
+# Release Notes (v2.5.1)
+
+## 🛠️ Fixes & Improvements
+
+* **Reopen Closed Tab Position**: Record closed tabs before removing them from store state on panel close (`closeTab` / `closeTabIds`), preserve `pendingUrl`, track `title` and both adjacent siblings (`prevSiblingId` / `nextSiblingId`), guard against moved anchors or closed parents (no ghost nodes), and handle delayed URL updates so reopened tabs return to their previous tree position when still present.
+
+---
+
 # Release Notes (v2.5.0)
 
 ## ✨ New Features
